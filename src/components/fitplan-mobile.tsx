@@ -198,14 +198,6 @@ const RUNNING_D = [
   },
 ];
 
-const BASKETBALL_DAYS = [
-  ['2ª', 'Segunda-feira', 'Força superior e fundações'],
-  ['3ª', 'Terça-feira', 'Habilidades técnicas', 3],
-  ['4ª', 'Quarta-feira', 'Pernas pesadas e impulsão', 9],
-  ['5ª', 'Quinta-feira', 'Recuperação ativa e regeneração', -1],
-  ['6ª', 'Sexta-feira', 'Puxadas, costas e potência', 12],
-];
-
 const RUNNING_DAYS = [
   ['2ª', 'Segunda-feira', 'Sessão Strava: 5 km ritmo e velocidade'],
   ['3ª', 'Terça-feira', 'Fortalecimento de pernas e core', 4],
@@ -270,12 +262,12 @@ const EQ = ['Elásticos e peso corporal', 'Halteres e banco', 'Equipamento compl
 // Recolha de dados (onboarding)
 const SPORTS = ['Corrida', 'Basquetebol', 'Futebol', 'Voleibol'];
 const IMPROVE: Record<string, string[]> = {
-  Corrida: ['Ritmo / velocidade', 'Resistência', 'Cadência', 'Força de pernas', 'Recuperação', 'Prevenir lesões'],
-  Basquetebol: ['Drible', 'Lançamento', 'Salto', 'Força', 'Resistência', 'Defesa'],
-  Futebol: ['Velocidade', 'Remate', 'Passe', 'Resistência', 'Agilidade', 'Força'],
-  Voleibol: ['Salto e ataque', 'Serviço', 'Receção', 'Bloco', 'Agilidade', 'Força'],
+  Corrida: ['Ritmo / velocidade', 'Resistência', 'Cadência', 'Ganho de força', 'Recuperação', 'Prevenir lesões'],
+  Basquetebol: ['Drible', 'Lançamento', 'Melhoria de salto', 'Ganho de força', 'Resistência', 'Defesa'],
+  Futebol: ['Velocidade', 'Remate', 'Passe', 'Melhoria de salto', 'Ganho de força', 'Resistência', 'Agilidade'],
+  Voleibol: ['Melhoria de salto', 'Serviço', 'Receção', 'Bloco', 'Ganho de força', 'Agilidade'],
 };
-const GOALS = ['Melhorar o desempenho', 'Ganhar força', 'Perder peso', 'Ganhar massa muscular', 'Mais resistência'];
+const GOALS = ['Melhorar o desempenho', 'Ganhar força', 'Melhorar o salto', 'Perder peso', 'Ganhar massa muscular', 'Mais resistência'];
 const LIMITS = ['Joelho', 'Costas', 'Tornozelo', 'Ombro', 'Tendões', 'Nenhuma'];
 const OB_STEPS = 6;
 
@@ -501,12 +493,36 @@ export default function FitPlanMobile({
   const mainRef = useRef<HTMLDivElement>(null);
 
   const isRunning = sport === 'Corrida';
-  const D = isRunning ? RUNNING_D : BASKETBALL_D;
-  const DAYS = isRunning ? RUNNING_DAYS : BASKETBALL_DAYS;
+  const BASE_D = isRunning ? RUNNING_D : BASKETBALL_D;
+  const sportImp = improve[sport] || [];
+  const activeImp = sportImp.length ? sportImp : Object.values(improve).flat();
+  const wantsStrength =
+    role === 'coach' ||
+    activeImp.some((x) => /força/i.test(x)) ||
+    goal === 'Ganhar força' ||
+    goal === 'Ganhar massa muscular';
+  const wantsJump =
+    role === 'coach' ||
+    activeImp.some((x) => /salto/i.test(x)) ||
+    goal === 'Melhorar o salto';
+  const D = BASE_D.filter((s) => {
+    if (!wantsStrength && (s.n === 'Musculação' || s.n === 'Fortalecimento de pernas')) return false;
+    if (!wantsJump && s.n === 'Salto e pliometria') return false;
+    return true;
+  });
+  const ALL = D.reduce((a, s) => a + s.it.length, 0);
+  const DAYS = isRunning
+    ? RUNNING_DAYS.map((d, i) => (i === 1 && !wantsStrength ? ['3ª', 'Terça-feira', 'Técnica de corrida e core', 3] : d))
+    : [
+        ['2ª', 'Segunda-feira', wantsStrength ? 'Força superior e fundações' : `${sport} · treino técnico e base`],
+        ['3ª', 'Terça-feira', 'Habilidades técnicas', Math.min(3, ALL)],
+        ['4ª', 'Quarta-feira', wantsJump ? 'Pernas pesadas e impulsão' : wantsStrength ? 'Força inferior e core' : 'Agilidade e resistência', Math.min(wantsJump ? 9 : 6, ALL)],
+        ['5ª', 'Quinta-feira', 'Recuperação ativa e regeneração', -1],
+        ['6ª', 'Sexta-feira', wantsStrength ? 'Puxadas, costas e potência' : 'Resistência e treino técnico', Math.min(12, ALL)],
+      ];
   const ax = isRunning ? RUNNING_AX : BASKETBALL_AX;
   const vals = isRunning ? RUNNING_VALS : BASKETBALL_VALS;
   const LG = isRunning ? RUNNING_LG : BASKETBALL_LG;
-  const ALL = D.reduce((a, s) => a + s.it.length, 0);
 
   // Sincronização LocalStorage
   useEffect(() => {
@@ -568,15 +584,15 @@ export default function FitPlanMobile({
     setToastKey((k) => k + 1);
   };
 
-  const cnt = (i: number) => D[i].it.filter((_, j) => done[`${i}-${j}`]).length;
+  const cnt = (i: number) => (D[i] ? D[i].it.filter((_, j) => done[`${D[i].n}-${j}`]).length : 0);
   const tot = () => D.reduce((a, _, i) => a + cnt(i), 0);
-  const pc = (i: number) => Math.round((100 * cnt(i)) / D[i].it.length);
+  const pc = (i: number) => (D[i] ? Math.round((100 * cnt(i)) / D[i].it.length) : 0);
 
   const toggleCheck = (k: string) => {
     const next = !done[k];
     const newDone = { ...done, [k]: next };
     setDone(newDone);
-    const newTot = D.reduce((a, _, i) => a + D[i].it.filter((_, j) => newDone[`${i}-${j}`]).length, 0);
+    const newTot = D.reduce((a, s) => a + s.it.filter((_, j) => newDone[`${s.n}-${j}`]).length, 0);
     if (next && newTot === ALL) {
       showToast('Treino concluído. Bom trabalho! 🏆');
     }
@@ -591,11 +607,11 @@ export default function FitPlanMobile({
   const fmtMS = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
   const startPlayer = (s = 0) => {
-    const ex = parseEx(D[s].it[0][1]);
-    setPlayer({ sec: s, idx: 0, set: 1, sets: ex.sets, reps: ex.reps, load: 20, resting: false, rest: 0, restTotal: 60, doneSets: 0, kg: 0, elapsed: 0 });
+    const secIdx = s < D.length ? s : 0;
+    const ex = parseEx(D[secIdx].it[0][1]);
+    setPlayer({ sec: secIdx, idx: 0, set: 1, sets: ex.sets, reps: ex.reps, load: 20, resting: false, rest: 0, restTotal: 60, doneSets: 0, kg: 0, elapsed: 0 });
     setConfirmEnd(false);
     setSummary(null);
-    if (mainRef.current) mainRef.current.scrollTop = 0;
   };
 
   const finishWorkout = (p: any) => {
@@ -606,16 +622,17 @@ export default function FitPlanMobile({
 
   const completeSet = () => {
     if (!player) return;
+    const secObj = D[player.sec] || D[0];
     const doneSets = player.doneSets + 1;
     const kg = player.kg + player.load * player.reps;
     if (player.set < player.sets) {
       setPlayer({ ...player, set: player.set + 1, doneSets, kg, resting: true, rest: 60, restTotal: 60 });
       return;
     }
-    setDone((d) => ({ ...d, [`${player.sec}-${player.idx}`]: true }));
+    setDone((d) => ({ ...d, [`${secObj.n}-${player.idx}`]: true }));
     const next = player.idx + 1;
-    if (next < D[player.sec].it.length) {
-      const ex = parseEx(D[player.sec].it[next][1]);
+    if (next < secObj.it.length) {
+      const ex = parseEx(secObj.it[next][1]);
       setPlayer({ ...player, idx: next, set: 1, sets: ex.sets, reps: ex.reps, doneSets, kg, resting: true, rest: 90, restTotal: 90 });
     } else {
       finishWorkout({ ...player, doneSets, kg });
@@ -626,6 +643,7 @@ export default function FitPlanMobile({
   const hasPlayer = !!player;
   useEffect(() => {
     if (!hasPlayer) return;
+    if (mainRef.current) mainRef.current.scrollTop = 0;
     const t = setInterval(() => {
       setPlayer((p: any) => {
         if (!p) return p;
@@ -979,7 +997,11 @@ export default function FitPlanMobile({
         ) : (
           <div className="note">
             <Icon name="warn" size={18} />
-            <span>Plano adaptado para proteger o joelho e as costas: os saltos de alto impacto foram trocados por isometria.</span>
+            <span>
+              {wantsJump
+                ? 'Plano adaptado para proteger o joelho e as costas: os saltos de alto impacto foram trocados por isometria.'
+                : `Plano focado em ${(improve[sport] || [goal]).join(', ').toLowerCase()} — sem carga extra de ${!wantsStrength && !wantsJump ? 'musculação nem pliometria' : !wantsStrength ? 'musculação' : 'pliometria'}.`}
+            </span>
           </div>
         )}
 
@@ -1049,7 +1071,7 @@ export default function FitPlanMobile({
             <h2>
               Segunda-feira
               <br />
-              {sport === 'Basquetebol' ? 'Basquetebol' : 'Força superior'}
+              {wantsStrength ? 'Força superior' : D[0]?.n || sport}
             </h2>
             <small>{ALL} tarefas · sessão principal às 11:00</small>
             <button className="cta" onClick={() => startPlayer(0)}>
@@ -1080,11 +1102,11 @@ export default function FitPlanMobile({
             </text>
           </svg>
           <div className="rows">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="rw">
-                <span>{D[i].n}</span>
+            {D.slice(0, 3).map((s, i) => (
+              <div key={s.n} className="rw">
+                <span>{s.n}</span>
                 <b>{pc(i)}%</b>
-                {renderProgressBar(pc(i), D[i].c)}
+                {renderProgressBar(pc(i), s.c)}
               </div>
             ))}
           </div>
@@ -1120,8 +1142,9 @@ export default function FitPlanMobile({
 
   // ── VISTA DETALHE DO DIA ──
   const renderDet = () => {
+    const activeSec = sec < D.length ? sec : 0;
     const d = DAYS[day ?? 0];
-    const s = D[sec];
+    const s = D[activeSec];
     const t = tot();
     const p = Math.round((100 * t) / ALL);
 
@@ -1161,7 +1184,7 @@ export default function FitPlanMobile({
 
         <div className="cats">
           {D.map((x, i) => (
-            <button key={i} className={i === sec ? 'on' : ''} onClick={() => setSec(i)}>
+            <button key={x.n} className={i === activeSec ? 'on' : ''} onClick={() => setSec(i)}>
               {x.n}
             </button>
           ))}
@@ -1169,12 +1192,12 @@ export default function FitPlanMobile({
 
         <div className="sec-title">
           <h2>{s.n}</h2>
-          <small>{cnt(sec)}/{s.it.length}</small>
+          <small>{cnt(activeSec)}/{s.it.length}</small>
         </div>
 
         <div style={{ marginTop: 10 }}>
           {s.it.map((x, j) => {
-            const k = `${sec}-${j}`;
+            const k = `${s.n}-${j}`;
             const isChecked = !!done[k];
             return (
               <button
@@ -1197,7 +1220,7 @@ export default function FitPlanMobile({
               </button>
             );
           })}
-          <button className="cta coral-cta" onClick={() => startPlayer(sec)}>
+          <button className="cta coral-cta" onClick={() => startPlayer(activeSec)}>
             Iniciar Treino
           </button>
         </div>
@@ -2089,6 +2112,48 @@ export default function FitPlanMobile({
       <p className="mu" style={{ margin: '8px 2px 0' }}>
         {EQ[eq]}
       </p>
+
+      <label>O que queres melhorar ({sport})</label>
+      <div className="opts">
+        {(IMPROVE[sport] || []).map((x) => {
+          const cur = improve[sport] || [];
+          const on = cur.includes(x);
+          return (
+            <button
+              key={x}
+              className={on ? 'on' : ''}
+              aria-pressed={on}
+              onClick={() => {
+                if (on && cur.length <= 1) {
+                  showToast('Escolhe pelo menos um foco');
+                  return;
+                }
+                setImprove({ ...improve, [sport]: toggleIn(cur, x) });
+                setSec(0);
+              }}
+            >
+              {x}
+            </button>
+          );
+        })}
+      </div>
+
+      <label>Objetivo principal</label>
+      <div className="opts">
+        {GOALS.map((g) => (
+          <button
+            key={g}
+            className={g === goal ? 'on' : ''}
+            aria-pressed={g === goal}
+            onClick={() => {
+              setGoal(g);
+              setSec(0);
+            }}
+          >
+            {g}
+          </button>
+        ))}
+      </div>
       </div>
 
       <div className="card setcard toggles">
@@ -2139,7 +2204,8 @@ export default function FitPlanMobile({
   // ── ECRÃ DE TREINO: Exercício N (série, carga, repetições, descanso) ──
   const renderPlayer = () => {
     const p = player;
-    const list = D[p.sec].it;
+    const secObj = D[p.sec] || D[0];
+    const list = secObj.it;
     const ex = list[p.idx];
     const upcoming = list.slice(p.idx + 1);
     const circ = 2 * Math.PI * 34;
@@ -2170,7 +2236,7 @@ export default function FitPlanMobile({
         </div>
 
         <div className="card exc">
-          <span className="tagchip">{D[p.sec].g}</span>
+          <span className="tagchip">{secObj.g}</span>
           <h1 className="exname">{ex[0]}</h1>
           <div className="setrow">
             <small>Série {p.set} de {p.sets}</small>
