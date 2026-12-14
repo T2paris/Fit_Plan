@@ -4,6 +4,20 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { LOGO_FULL } from '../constants/logo';
 import { IMG_BASKET, IMG_GYM, IMG_ATHLETE } from '../constants/images';
+import type { CoachRequestPayload, CoachResponsePayload } from '../types/coach-ai';
+import type {
+  AuthActionResult,
+  AuthSessionResult,
+  AuthUser,
+  AvatarUploadResult,
+  CloudLoadResult,
+  CloudSaveResult,
+  CloudUserState,
+  LeaderboardResult,
+  TeamActionResult,
+  TeamRosterMember,
+  TeamSnapshot,
+} from '../types/auth-sync';
 
 // ── 0. ARMAZENAMENTO SEGURO RESILIENTE A WEBVIEWS ──
 const storage = (() => {
@@ -214,30 +228,164 @@ const SCH = [
   ['17:00', 'Recuperação ativa e rolo de espuma'],
 ];
 
-// Radar & atributos
+// Radar & atributos (base inicial que evolui com treinos, corridas e streak)
 const BASKETBALL_AX = ['Drible', 'Lançamento', 'Salto', 'Força', 'Resistência'];
-const BASKETBALL_VALS = [74, 76, 72, 78, 79];
+const BASKETBALL_VALS = [64, 65, 62, 66, 67];
 
 const RUNNING_AX = ['Pace / Vel', 'Resistência', 'Cadência', 'Força Pernas', 'Recuperação'];
-const RUNNING_VALS = [82, 88, 80, 76, 84];
+const RUNNING_VALS = [66, 68, 65, 63, 67];
 
-const BASKETBALL_LG = [
-  ['Lucas “Skywalker” Mendes', 'Porto', 18, 89],
-  ['Diogo “Sniper” Silva', 'Lisboa', 12, 85],
-  ['Tiago “Flash” Santos', 'Coimbra', 9, 81],
-  ['Tito (tu)', 'A tua cidade', 0, 78],
-  ['André “Dunk” Ferreira', 'Braga', 6, 77],
-  ['Rafael “Lockdown” Costa', 'Faro', 5, 73],
+const FOOTBALL_AX = ['Velocidade', 'Remate', 'Passe', 'Agilidade', 'Resistência'];
+const FOOTBALL_VALS = [66, 64, 67, 65, 68];
+
+const VOLLEYBALL_AX = ['Salto', 'Serviço', 'Receção', 'Bloco', 'Agilidade'];
+const VOLLEYBALL_VALS = [67, 64, 66, 65, 65];
+
+// Plano completo dedicado para FUTEBOL
+const FOOTBALL_D = [
+  {
+    n: 'Treino técnico de campo',
+    c: 'var(--lime)',
+    g: 'Passe',
+    it: [
+      ['Condução e slalom entre cones', '4 × 30 m · alternar pé dominante e não dominante'],
+      ['Passe curto e controlo orientado', '4 × 20 repetições · primeiro toque em movimento'],
+      ['Remate colocado após drible', '3 × 10 remates · precisão nos cantos inferiores'],
+      ['Sprints curtos com mudança de direção (5-10-5)', '5 × 20 m · aceleração explosiva'],
+    ],
+  },
+  {
+    n: 'Musculação',
+    c: 'var(--coral)',
+    g: 'Força',
+    it: [
+      ['Agachamento búlgaro com halteres', '4 × 8 por perna · estabilidade de joelho e anca'],
+      ['Peso morto romeno unilateral', '3 × 10 por perna · prevenção de lesão nos isquiotibiais', 0, 1],
+      ['Prancha lateral com elevação de perna', '3 × 35 s por lado · força de adutores e core'],
+      ['Nordic hamstring excêntrico', '3 × 6 · descida controlada 3s', 0, 1],
+    ],
+  },
+  {
+    n: 'Salto e pliometria',
+    c: 'var(--ice)',
+    g: 'Salto',
+    it: [
+      ['Saltos laterais sobre barreira baixa', '3 × 10 · aterragem silenciosa e estável'],
+      ['Salto vertical de cabeceamento', '3 × 6 · impulsão bilateral com braços ativos'],
+      ['Bounds unilaterais em relva', '3 × 20 m · potência de passada'],
+    ],
+  },
+  {
+    n: 'Recuperação',
+    c: 'var(--lime)',
+    g: 'Resistência',
+    it: [
+      ['Libertação miofascial (adutores e isquiotibiais)', '10 min · rolo de espuma lento'],
+      ['Mobilidade de anca e tornozelo (90/90)', '8 min · amplitude sem dor'],
+      ['Crioterapia ou banho de contraste', '6 min · recuperação muscular pós-campo'],
+    ],
+  },
+  {
+    n: 'Nutrição',
+    c: 'var(--coral)',
+    g: 'Resistência',
+    it: [
+      ['Pré-treino (90 min antes)', 'Arroz ou aveia com banana e mel · energia sustentada'],
+      ['Hidratação em campo', '600 ml de água com eletrólitos por hora de treino'],
+      ['Pós-treino reparador', 'Frango ou salmão, batata-doce e legumes verdes'],
+    ],
+  },
+  {
+    n: 'Suplementos',
+    c: 'var(--ice)',
+    g: 'Resistência',
+    it: [
+      ['Creatina monohidratada (5 g)', 'Diário · potência em sprints repetidos', 0, 1],
+      ['Eletrólitos com sódio e potássio', 'Durante sessões intensas ou calor'],
+      ['Proteína Whey (25–30 g)', 'Até 45 min após treino de campo/ginásio'],
+    ],
+  },
 ];
 
-const RUNNING_LG = [
-  ['Pedro “Marathon” Pires', 'Lisboa', 24, 91],
-  ['Sofia “Cadence” Ramos', 'Porto', 19, 86],
-  ['Gonçalo “Sub-4” Martins', 'Coimbra', 14, 83],
-  ['Tito (tu)', 'A tua cidade', 0, 80],
-  ['Beatriz “Trail” Lopes', 'Braga', 9, 77],
-  ['João Vieira', 'Faro', 6, 74],
+// Plano completo dedicado para VOLEIBOL
+const VOLLEYBALL_D = [
+  {
+    n: 'Treino técnico de rede',
+    c: 'var(--lime)',
+    g: 'Serviço',
+    it: [
+      ['Manchete e receção em deslocamento lateral', '4 × 15 bolas · plataforma estável e baixa'],
+      ['Toque de dedos (passe alto) na parede', '3 × 40 toques · ritmo e precisão'],
+      ['Serviço flutuante em zonas-alvo', '3 × 12 serviços · consistência no lançamento'],
+      ['Aproximação de ataque (3 passos) sem salto máximo', '4 × 8 repetições · timing de braços'],
+    ],
+  },
+  {
+    n: 'Musculação',
+    c: 'var(--coral)',
+    g: 'Força',
+    it: [
+      ['Agachamento frontal ou goblet', '4 × 8 · força de quadríceps para impulsão'],
+      ['Rotação externa de ombro com elástico', '3 × 15 por braço · proteção do manguito rotador', 0, 1],
+      ['Remada com halteres ou cabos', '3 × 12 · estabilidade escapular para remate'],
+      ['Wall sit isométrico', '3 × 45 s · proteção do tendão patelar', 0, 1],
+    ],
+  },
+  {
+    n: 'Salto e pliometria',
+    c: 'var(--ice)',
+    g: 'Salto',
+    it: [
+      ['Saltos de bloco repetidos junto à rede', '4 × 6 · contacto rápido e mãos firmes'],
+      ['Box jump controlado', '3 × 6 · aterragem suave com joelhos alinhados'],
+      ['Pogo hops de tornozelo', '3 × 15 · rigidez elástica sem dor no tendão'],
+    ],
+  },
+  {
+    n: 'Recuperação',
+    c: 'var(--lime)',
+    g: 'Agilidade',
+    it: [
+      ['Mobilidade torácica e de ombros', '10 min · prevenir sobrecarga de remate'],
+      ['Alongamento de flexores da anca e gémeos', '10 min · respiração profunda'],
+      ['Gelo/contraste no joelho se houver carga alta', '8 min · recuperação tendinosa'],
+    ],
+  },
+  {
+    n: 'Nutrição',
+    c: 'var(--coral)',
+    g: 'Agilidade',
+    it: [
+      ['Pré-treino leve', 'Iogurte grego, frutos vermelhos e aveia (60–90 min antes)'],
+      ['Hidratação contínua', '500 ml antes + pequenos goles entre séries'],
+      ['Refeição pós-jogo', 'Massa integral, atum ou peru e salada variada'],
+    ],
+  },
+  {
+    n: 'Suplementos',
+    c: 'var(--ice)',
+    g: 'Agilidade',
+    it: [
+      ['Creatina monohidratada (5 g)', 'Diário · explosão no salto vertical', 0, 1],
+      ['Colagénio + Vitamina C (15 g)', '45 min antes de saltos · suporte ao tendão patelar', 0, 1],
+      ['Magnésio (300 mg)', 'À noite · relaxamento muscular e sono'],
+    ],
+  },
 ];
+
+const sportPlanFor = (sp: string) => {
+  if (sp === 'Corrida') return RUNNING_D;
+  if (sp === 'Futebol') return FOOTBALL_D;
+  if (sp === 'Voleibol') return VOLLEYBALL_D;
+  return BASKETBALL_D;
+};
+
+const sportRadarFor = (sp: string) => {
+  if (sp === 'Corrida') return { ax: RUNNING_AX, vals: RUNNING_VALS };
+  if (sp === 'Futebol') return { ax: FOOTBALL_AX, vals: FOOTBALL_VALS };
+  if (sp === 'Voleibol') return { ax: VOLLEYBALL_AX, vals: VOLLEYBALL_VALS };
+  return { ax: BASKETBALL_AX, vals: BASKETBALL_VALS };
+};
 
 const R: Record<string, string> = {
   'Como aquecer?':
@@ -354,13 +502,109 @@ const formatPace = (sec: number, dist: number) => {
   return `${m}:${String(s).padStart(2, '0')}`;
 };
 
+// Recorta a imagem ao centro (quadrado) e reduz para enviar uma foto de perfil leve
+const resizeImageToDataUrl = (file: File, max: number): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('read'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('image'));
+      img.onload = () => {
+        const side = Math.min(img.width, img.height);
+        const sx = (img.width - side) / 2;
+        const sy = (img.height - side) / 2;
+        const size = Math.min(max, side);
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('canvas'));
+          return;
+        }
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+
 // ── 3. COMPONENTE FITPLAN MOBILE COM SISTEMA STRAVA ──
 export default function FitPlanMobile({
   confirmAction,
+  askCoach,
+  getAuthSession,
+  signIn,
+  signUp,
+  signOut,
+  openLogin,
+  loadUserState,
+  saveUserState,
+  uploadAvatar,
+  pickAvatar,
+  loadLeaderboard,
+  configureReminder,
+  testReminder,
+  requestGpsPermission,
+  getGpsSample,
+  syncCoachTeam,
+  joinTeamByCode,
+  fetchTeamSnapshot,
+  leaveTeamInCloud,
 }: {
   confirmAction?: (message: string) => Promise<boolean>;
+  askCoach?: (payload: CoachRequestPayload) => Promise<CoachResponsePayload>;
+  getAuthSession?: () => Promise<AuthSessionResult>;
+  signIn?: (email: string, password: string) => Promise<AuthActionResult>;
+  signUp?: (email: string, password: string) => Promise<AuthActionResult>;
+  signOut?: () => Promise<{ ok: boolean; error?: string }>;
+  openLogin?: () => void;
+  loadUserState?: () => Promise<CloudLoadResult>;
+  saveUserState?: (state: CloudUserState) => Promise<CloudSaveResult>;
+  uploadAvatar?: (dataUrl: string) => Promise<AvatarUploadResult>;
+  pickAvatar?: () => Promise<AvatarUploadResult & { canceled?: boolean }>;
+  loadLeaderboard?: (sport: string) => Promise<LeaderboardResult>;
+  configureReminder?: (enabled: boolean, hour: number, minute: number, sport: string) => Promise<{ ok: boolean; message: string }>;
+  testReminder?: (sport: string) => Promise<{ ok: boolean; message: string }>;
+  requestGpsPermission?: () => Promise<{ granted: boolean; error?: string }>;
+  getGpsSample?: () => Promise<{ latitude?: number; longitude?: number; altitude_m?: number | null; accuracy_m?: number | null; recorded_at?: string; error?: string }>;
+  syncCoachTeam?: (coachName: string, coachProfile: any, roster: TeamRosterMember[]) => Promise<TeamActionResult>;
+  joinTeamByCode?: (code: string, athleteName: string, stats?: { workouts?: number; ovr?: number; streak?: number }) => Promise<TeamActionResult>;
+  fetchTeamSnapshot?: (code: string) => Promise<TeamActionResult>;
+  leaveTeamInCloud?: (code: string) => Promise<{ ok: boolean }>;
   dom?: import('expo/dom').DOMProps;
 }) {
+  // Estados de Autenticação & Sincronização Cloud (Supabase)
+  const [authStatus, setAuthStatus] = useState<'checking' | 'unauthenticated' | 'authenticated' | 'local'>(() =>
+    getAuthSession ? 'checking' : 'local'
+  );
+  const [authConfigured, setAuthConfigured] = useState<boolean>(true);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [authEmail, setAuthEmail] = useState<string>('');
+  const [authPassword, setAuthPassword] = useState<string>('');
+  const [authConfirm, setAuthConfirm] = useState<string>('');
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [authErr, setAuthErr] = useState<string>('');
+  const [authInfo, setAuthInfo] = useState<string>('');
+  const [cloudHydrated, setCloudHydrated] = useState<boolean>(false);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  // Fotografia de perfil e ranking global (base de dados)
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => {
+    try { return storage.getItem('ft_avatar') || null; } catch { return null; }
+  });
+  const [avatarBusy, setAvatarBusy] = useState<boolean>(false);
+  const [rankSport, setRankSport] = useState<string>('');
+  const [lbData, setLbData] = useState<Record<string, LeaderboardResult>>({});
+  const [lbNonce, setLbNonce] = useState<number>(0);
+  // Progresso real carregado da base de dados (user_scores)
+  const [scorePoints, setScorePoints] = useState<number>(0);
+  const [streakDays, setStreakDays] = useState<number>(0);
+  const [lastActivityOn, setLastActivityOn] = useState<string | null>(null);
+  const [cloudTeam, setCloudTeam] = useState<TeamSnapshot | null>(null);
+  const [teamNonce, setTeamNonce] = useState<number>(0);
   // Estados de navegação
   const [tab, setTab] = useState<number>(0);
   const [day, setDay] = useState<number | null>(null);
@@ -395,6 +639,7 @@ export default function FitPlanMobile({
     }
   });
   const [chatInput, setChatInput] = useState<string>('');
+  const [chatLoading, setChatLoading] = useState<boolean>(false);
   // Dados recolhidos no ecrã inicial
   const [obStep, setObStep] = useState<number>(0);
   const [sports, setSports] = useState<string[]>(() => {
@@ -427,9 +672,25 @@ export default function FitPlanMobile({
   const [reminder, setReminder] = useState<boolean>(() => {
     try { return storage.getItem('ft_reminder') === '1'; } catch { return false; }
   });
+  const [reminderTime, setReminderTime] = useState<string>(() => {
+    try { return storage.getItem('ft_reminder_time') || '11:00'; } catch { return '11:00'; }
+  });
   const [watchSync, setWatchSync] = useState<boolean>(() => {
     try { return storage.getItem('ft_watch') === '1'; } catch { return false; }
   });
+  const [watchMode, setWatchMode] = useState<boolean>(false);
+  const [watchSession, setWatchSession] = useState<{
+    screen: 'home' | 'exercise' | 'rest' | 'next' | 'done';
+    secIdx: number;
+    idx: number;
+    set: number;
+    sets: number;
+    load: number;
+    reps: number;
+    rest: number;
+    restTotal: number;
+    completedKeys: string[];
+  } | null>(null);
 
   // ── MODO TREINO (ecrã "Exercício N" do design) ──
   const [player, setPlayer] = useState<any>(null);
@@ -469,6 +730,7 @@ export default function FitPlanMobile({
   const [runCadence, setRunCadence] = useState<number>(168);
   const [runBpm, setRunBpm] = useState<number>(152);
   const [runSplits, setRunSplits] = useState<{ km: number; pace: string; elev: string }[]>([]);
+  const [runPoints, setRunPoints] = useState<{ seq: number; recorded_at: string; latitude: number; longitude: number; altitude_m: number | null; accuracy_m: number | null }[]>([]);
   const [runTitle, setRunTitle] = useState<string>('Corrida com FitPlan Strava 🏃');
   const [isSimulating, setIsSimulating] = useState<boolean>(true);
   const [runHistory, setRunHistory] = useState<any[]>(() => {
@@ -493,7 +755,24 @@ export default function FitPlanMobile({
   const mainRef = useRef<HTMLDivElement>(null);
 
   const isRunning = sport === 'Corrida';
-  const BASE_D = isRunning ? RUNNING_D : BASKETBALL_D;
+
+  // Ranking global por modalidade (apenas utilizadores reais da base de dados)
+  const rankSportList = sports.length ? sports : [sport];
+  const activeRankSport = rankSport && rankSportList.includes(rankSport) ? rankSport : sport;
+  const onRankTab = role === 'atleta' && onboarded && tab === (isRunning ? 2 : 1);
+  useEffect(() => {
+    if (!onRankTab || !loadLeaderboard || authStatus !== 'authenticated') return;
+    let active = true;
+    (async () => {
+      const res = await loadLeaderboard(activeRankSport);
+      if (active) setLbData((prev) => ({ ...prev, [activeRankSport]: res }));
+    })();
+    return () => {
+      active = false;
+    };
+  }, [onRankTab, activeRankSport, authStatus, loadLeaderboard, lbNonce]);
+
+  const BASE_D = sportPlanFor(sport);
   const sportImp = improve[sport] || [];
   const activeImp = sportImp.length ? sportImp : Object.values(improve).flat();
   const wantsStrength =
@@ -520,9 +799,6 @@ export default function FitPlanMobile({
         ['5ª', 'Quinta-feira', 'Recuperação ativa e regeneração', -1],
         ['6ª', 'Sexta-feira', wantsStrength ? 'Puxadas, costas e potência' : 'Resistência e treino técnico', Math.min(12, ALL)],
       ];
-  const ax = isRunning ? RUNNING_AX : BASKETBALL_AX;
-  const vals = isRunning ? RUNNING_VALS : BASKETBALL_VALS;
-  const LG = isRunning ? RUNNING_LG : BASKETBALL_LG;
 
   // Sincronização LocalStorage
   useEffect(() => {
@@ -545,13 +821,129 @@ export default function FitPlanMobile({
       storage.setItem('ft_sessmin', String(sessMin));
       storage.setItem('ft_limits', JSON.stringify(limits));
       storage.setItem('ft_reminder', reminder ? '1' : '0');
+      storage.setItem('ft_reminder_time', reminderTime);
       storage.setItem('ft_watch', watchSync ? '1' : '0');
       storage.setItem('ft_role', role);
       storage.setItem('ft_coach', JSON.stringify(coachProfile));
       storage.setItem('ft_roster', JSON.stringify(roster));
       storage.setItem('ft_team', JSON.stringify(team));
+      if (avatarUrl) storage.setItem('ft_avatar', avatarUrl);
+      else storage.removeItem('ft_avatar');
     } catch {}
-  }, [role, coachProfile, roster, team, reminder, watchSync, name, sport, lvl, eq, done, chat, runHistory, onboarded, sports, improve, age, weight, height, goal, days, sessMin, limits]);
+  }, [avatarUrl, role, coachProfile, roster, team, reminder, reminderTime, watchSync, name, sport, lvl, eq, done, chat, runHistory, onboarded, sports, improve, age, weight, height, goal, days, sessMin, limits]);
+
+  const watchRestActive = Boolean(watchMode && watchSession?.screen === 'rest' && watchSession.rest > 0);
+  // Temporizador de descanso do Modo Smartwatch
+  useEffect(() => {
+    if (!watchRestActive) return;
+    const t = setInterval(() => {
+      setWatchSession((prev) => {
+        if (!prev || prev.screen !== 'rest') return prev;
+        if (prev.rest <= 1) return { ...prev, rest: 0 };
+        return { ...prev, rest: prev.rest - 1 };
+      });
+    }, 1000);
+    return () => clearInterval(t);
+  }, [watchRestActive]);
+
+  // Aplica estado recebido da cloud (Supabase)
+  const applyCloudState = (s: CloudUserState) => {
+    if (s.role === 'atleta' || s.role === 'coach') setRole(s.role);
+    if (s.avatarUrl !== undefined) setAvatarUrl(s.avatarUrl || null);
+    if (typeof s.onboarded === 'boolean') setOnboarded(s.onboarded);
+    if (typeof s.name === 'string') setName(s.name);
+    if (typeof s.sport === 'string') setSport(s.sport);
+    if (Array.isArray(s.sports)) setSports(s.sports);
+    if (s.improve && typeof s.improve === 'object') setImprove(s.improve);
+    if (typeof s.lvl === 'number') setLvl(s.lvl);
+    if (typeof s.eq === 'number') setEq(s.eq);
+    if (typeof s.age === 'string') setAge(s.age);
+    if (typeof s.weight === 'string') setWeight(s.weight);
+    if (typeof s.height === 'string') setHeight(s.height);
+    if (typeof s.goal === 'string') setGoal(s.goal);
+    if (typeof s.days === 'number') setDays(s.days);
+    if (typeof s.sessMin === 'number') setSessMin(s.sessMin);
+    if (Array.isArray(s.limits)) setLimits(s.limits);
+    if (s.done && typeof s.done === 'object') setDone(s.done);
+    if (Array.isArray(s.chat) && s.chat.length > 0) setChat(s.chat);
+    if (Array.isArray(s.runHistory)) setRunHistory(s.runHistory);
+    if (typeof s.reminder === 'boolean') setReminder(s.reminder);
+    if (typeof s.watchSync === 'boolean') setWatchSync(s.watchSync);
+    if (s.coachProfile !== undefined) setCoachProfile(s.coachProfile);
+    if (Array.isArray(s.roster)) setRoster(s.roster);
+    if (s.team !== undefined) setTeam(s.team);
+    if (typeof s.scorePoints === 'number') setScorePoints(s.scorePoints);
+    if (typeof s.streakDays === 'number') setStreakDays(s.streakDays);
+    if (s.lastActivityOn !== undefined) setLastActivityOn(s.lastActivityOn);
+  };
+
+  // Verifica sessão existente no arranque e carrega dados da cloud
+  useEffect(() => {
+    if (!getAuthSession) return;
+    let active = true;
+    (async () => {
+      const res = await getAuthSession();
+      if (!active) return;
+      setAuthConfigured(res.configured);
+      if (res.user) {
+        setAuthUser(res.user);
+        setAuthStatus('authenticated');
+        if (loadUserState) {
+          const loaded = await loadUserState();
+          if (!active) return;
+          if (loaded.state && Object.keys(loaded.state).length > 0) {
+            applyCloudState(loaded.state);
+          }
+          setSyncStatus(loaded.error ? 'error' : 'saved');
+        }
+        setCloudHydrated(true);
+      } else {
+        setAuthStatus(openLogin ? 'local' : 'unauthenticated');
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [getAuthSession, loadUserState, openLogin]);
+
+  // Sincronização automática com a cloud (debounced 1.2s) quando autenticado
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || !authUser || !cloudHydrated || !saveUserState) return;
+    const timer = setTimeout(async () => {
+      setSyncStatus('saving');
+      const snapshot: CloudUserState = {
+        role,
+        onboarded,
+        name,
+        sport,
+        sports,
+        improve,
+        lvl,
+        eq,
+        age,
+        weight,
+        height,
+        goal,
+        days,
+        sessMin,
+        limits,
+        done,
+        chat,
+        runHistory,
+        reminder,
+        watchSync,
+        coachProfile,
+        roster,
+        team,
+        scorePoints,
+        streakDays,
+        lastActivityOn,
+      };
+      const res = await saveUserState(snapshot);
+      setSyncStatus(res.ok ? 'saved' : 'error');
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [authStatus, authUser, cloudHydrated, saveUserState, role, coachProfile, roster, team, reminder, watchSync, name, sport, lvl, eq, done, chat, runHistory, onboarded, sports, improve, age, weight, height, goal, days, sessMin, limits, scorePoints, streakDays, lastActivityOn]);
 
   // Publica a equipa do coach no registo local para os atletas a poderem acompanhar (só leitura)
   useEffect(() => {
@@ -569,7 +961,29 @@ export default function FitPlanMobile({
       };
       storage.setItem('ft_teams', JSON.stringify(reg));
     } catch {}
-  }, [role, coachProfile, roster, name]);
+
+    if (authStatus === 'authenticated' && cloudHydrated && syncCoachTeam) {
+      const timer = setTimeout(() => {
+        syncCoachTeam(name, coachProfile, roster);
+      }, 900);
+      return () => clearTimeout(timer);
+    }
+  }, [role, coachProfile, roster, name, authStatus, cloudHydrated, syncCoachTeam]);
+
+  // Carrega dados em tempo real da equipa do atleta a partir do Supabase
+  useEffect(() => {
+    if (!team?.code || team.code === 'DEMO' || authStatus !== 'authenticated' || !fetchTeamSnapshot) return;
+    let active = true;
+    (async () => {
+      const res = await fetchTeamSnapshot(team.code);
+      if (active && res.team) {
+        setCloudTeam(res.team);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [team?.code, authStatus, fetchTeamSnapshot, teamNonce]);
 
   const [toastKey, setToastKey] = useState<number>(0);
   useEffect(() => {
@@ -692,32 +1106,102 @@ export default function FitPlanMobile({
     };
   }, [runState, isSimulating]);
 
-  // GPS Real com Geolocation API
+  // GPS Real com expo-location (nativo) + fallback Geolocation API (Web), gravando pontos em run_points
   useEffect(() => {
+    if (runState !== 'running' || isSimulating) return;
+
+    let active = true;
+    let lastPos: { lat: number; lng: number; alt: number | null } | null = null;
+    let seq = 0;
+    let accumElev = 0;
+    let lastKmAtMs = Date.now();
+
+    const recordSample = (
+      latitude: number,
+      longitude: number,
+      altitude_m: number | null,
+      accuracy_m: number | null,
+      recorded_at: string
+    ) => {
+      if (!active) return;
+      if (lastPos) {
+        const delta = haversineDistance(lastPos.lat, lastPos.lng, latitude, longitude);
+        if (delta > 0.002 && delta < 0.5) {
+          if (altitude_m != null && lastPos.alt != null && altitude_m - lastPos.alt > 0.5) {
+            const gain = Math.round(altitude_m - lastPos.alt);
+            accumElev += gain;
+            setRunElevation((e) => e + gain);
+          }
+          setRunDistance((prev) => {
+            const nextD = Number((prev + delta).toFixed(3));
+            const prevKm = Math.floor(prev);
+            const nextKm = Math.floor(nextD);
+            if (nextKm > prevKm && nextKm >= 1) {
+              const nowMs = Date.now();
+              const splitSec = Math.max(60, Math.round((nowMs - lastKmAtMs) / 1000));
+              lastKmAtMs = nowMs;
+              setRunSplits((sp) => [
+                ...sp,
+                { km: nextKm, pace: formatTime(splitSec), elev: `+${accumElev} m` },
+              ]);
+              showToast(`🔔 Km ${nextKm} alcançado!`);
+            }
+            return nextD;
+          });
+        }
+      }
+      lastPos = { lat: latitude, lng: longitude, alt: altitude_m };
+      seq += 1;
+      setRunPoints((prev) => [
+        ...prev,
+        { seq, recorded_at, latitude, longitude, altitude_m, accuracy_m },
+      ]);
+    };
+
+    if (getGpsSample) {
+      const poll = async () => {
+        const s = await getGpsSample();
+        if (s.latitude != null && s.longitude != null) {
+          recordSample(
+            s.latitude,
+            s.longitude,
+            s.altitude_m ?? null,
+            s.accuracy_m ?? null,
+            s.recorded_at || new Date().toISOString()
+          );
+        }
+      };
+      poll();
+      const timer = setInterval(poll, 3000);
+      return () => {
+        active = false;
+        clearInterval(timer);
+      };
+    }
+
     let watchId: number | null = null;
-    if (runState === 'running' && !isSimulating && typeof navigator !== 'undefined' && navigator.geolocation) {
-      let lastPos: { lat: number; lng: number } | null = null;
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
       watchId = navigator.geolocation.watchPosition(
         (pos) => {
-          const { latitude, longitude } = pos.coords;
-          if (lastPos) {
-            const delta = haversineDistance(lastPos.lat, lastPos.lng, latitude, longitude);
-            if (delta > 0.001) {
-              setRunDistance((prev) => Number((prev + delta).toFixed(3)));
-            }
-          }
-          lastPos = { lat: latitude, lng: longitude };
+          recordSample(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            pos.coords.altitude,
+            pos.coords.accuracy,
+            new Date(pos.timestamp).toISOString()
+          );
         },
         (err) => console.warn('GPS Error', err),
         { enableHighAccuracy: true, maximumAge: 1000 }
       );
     }
     return () => {
+      active = false;
       if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchId);
       }
     };
-  }, [runState, isSimulating]);
+  }, [runState, isSimulating, getGpsSample]);
 
   // Concluir Corrida e Gravar
   const handleSaveRun = () => {
@@ -731,29 +1215,605 @@ export default function FitPlanMobile({
       kcal: Math.round(runDistance * 68),
       elev: `+${Math.max(14, runElevation)} m`,
       splits: runSplits,
+      points: runPoints,
+      isSimulated: isSimulating,
     };
     setRunHistory((prev) => [newRun, ...prev]);
-    showToast('🏆 Corrida guardada no teu perfil Strava!');
+    showToast(isSimulating ? '🏆 Corrida (Demo) guardada!' : `🏆 Corrida GPS guardada (${runPoints.length} pontos)!`);
     setRunState('idle');
     setRunDistance(0);
     setRunSeconds(0);
     setRunElevation(0);
     setRunSplits([]);
+    setRunPoints([]);
   };
 
-  const handleAsk = (q: string) => {
-    if (!q.trim()) return;
-    const newChat: [string, string][] = [...chat, ['u', q.trim()]];
+  const handleAsk = async (q: string) => {
+    const trimmed = q.trim();
+    if (!trimmed || chatLoading) return;
+
+    const history = chat.slice(-10).map(([sender, text]) => ({
+      role: (sender === 'u' ? 'user' : 'model') as 'user' | 'model',
+      text,
+    }));
+
+    const newChat: [string, string][] = [...chat, ['u', trimmed]];
     setChat(newChat);
     setChatInput('');
+    setChatLoading(true);
 
-    setTimeout(() => {
-      const reply =
-        R[q] ||
-        `Boa pergunta! Para o teu nível e modalidade (${sport}), foca-te em execução controlada e hidratação frequente.`;
-      setChat((prev) => [...prev, ['c', reply]]);
-    }, 550);
+    const payload: CoachRequestPayload = {
+      message: trimmed,
+      history,
+      context: {
+        name,
+        sport,
+        sports,
+        level: LV[lvl],
+        equipment: EQ[eq],
+        goal,
+        daysPerWeek: days,
+        sessionMinutes: sessMin,
+        limits: limits.filter((l) => l !== 'Nenhuma'),
+        improve: improve[sport] || [],
+        age,
+        weight,
+        height,
+        planSections: D.map((s) => s.n),
+      },
+    };
+
+    try {
+      let res: CoachResponsePayload;
+      if (askCoach) {
+        res = await askCoach(payload);
+      } else {
+        const httpRes = await fetch('/api/coach', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        res = (await httpRes.json().catch(() => ({}))) as CoachResponsePayload;
+        if (!httpRes.ok && !res.error) {
+          res.error = `Erro do servidor (${httpRes.status}).`;
+        }
+      }
+
+      if (res.reply) {
+        setChat((prev) => [...prev, ['c', res.reply as string]]);
+      } else {
+        const offlineHint = R[trimmed] ? `\n\nDica offline: ${R[trimmed]}` : '';
+        const errText =
+          res.error ||
+          'Não foi possível obter resposta do Coach IA neste momento.';
+        setChat((prev) => [...prev, ['c', `${errText}${offlineHint}`]]);
+      }
+    } catch {
+      const fallback =
+        R[trimmed] ||
+        `Sem ligação ao Coach IA neste momento. Para a tua modalidade (${sport}), foca-te em execução controlada e boa hidratação.`;
+      setChat((prev) => [...prev, ['c', fallback]]);
+    } finally {
+      setChatLoading(false);
+    }
   };
+
+  // Avatar do utilizador (foto ou inicial do nome)
+  const renderAvatar = (cls = 'avatar', style: React.CSSProperties = {}) => (
+    <div className={cls} style={style}>
+      {avatarUrl ? (
+        <img src={avatarUrl} alt="Foto de perfil" />
+      ) : (
+        (name || 'A').trim().charAt(0).toUpperCase()
+      )}
+    </div>
+  );
+
+  const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Escolhe um ficheiro de imagem');
+      return;
+    }
+    setAvatarBusy(true);
+    try {
+      const dataUrl = await resizeImageToDataUrl(file, 320);
+      if (authStatus === 'authenticated' && uploadAvatar) {
+        const res = await uploadAvatar(dataUrl);
+        if (res.error || !res.url) {
+          showToast(res.error || 'Não foi possível guardar a foto');
+          return;
+        }
+        setAvatarUrl(res.url);
+        setLbNonce((n) => n + 1);
+        showToast('Foto de perfil atualizada');
+      } else {
+        setAvatarUrl(dataUrl);
+        showToast('Foto guardada neste dispositivo');
+      }
+    } catch {
+      showToast('Não foi possível ler a imagem');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handlePickAvatar = async () => {
+    if (!pickAvatar || avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      const res = await pickAvatar();
+      if (res.canceled) return;
+      if (res.error || !res.url) {
+        showToast(res.error || 'Não foi possível guardar a foto');
+        return;
+      }
+      setAvatarUrl(res.url);
+      setLbNonce((n) => n + 1);
+      showToast('Foto de perfil atualizada!');
+    } catch {
+      showToast('Não foi possível abrir a galeria');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const renderAvatarEditor = () => (
+    <div className="avatar-edit">
+      {renderAvatar()}
+      <div className="grow">
+        <b style={{ display: 'block', fontSize: 14 }}>Foto de perfil</b>
+        <small className="mu" style={{ display: 'block', margin: '2px 0 8px' }}>
+          {authStatus === 'authenticated'
+            ? 'Aparece no teu perfil e no ranking.'
+            : 'Inicia sessão para a foto aparecer no ranking.'}
+        </small>
+        {pickAvatar ? (
+          <button
+            type="button"
+            className="avatar-btn"
+            style={{ opacity: avatarBusy ? 0.6 : 1 }}
+            disabled={avatarBusy}
+            onClick={handlePickAvatar}
+          >
+            {avatarBusy ? 'A enviar…' : avatarUrl ? 'Alterar foto' : 'Carregar foto'}
+          </button>
+        ) : (
+          <label className="avatar-btn" style={{ opacity: avatarBusy ? 0.6 : 1 }}>
+            {avatarBusy ? 'A enviar…' : avatarUrl ? 'Alterar foto' : 'Carregar foto'}
+            <input
+              type="file"
+              accept="image/*"
+              onChange={handleAvatarFile}
+              disabled={avatarBusy}
+              style={{ display: 'none' }}
+            />
+          </label>
+        )}
+      </div>
+    </div>
+  );
+
+  const parseReminderHM = (timeStr: string): [number, number] => {
+    const [hStr, mStr] = (timeStr || '11:00').split(':');
+    const h = Number.parseInt(hStr, 10);
+    const m = Number.parseInt(mStr, 10);
+    return [Number.isFinite(h) ? h : 11, Number.isFinite(m) ? m : 0];
+  };
+
+  const handleToggleReminder = async () => {
+    const next = !reminder;
+    const [h, m] = parseReminderHM(reminderTime);
+    if (configureReminder) {
+      const res = await configureReminder(next, h, m, sport);
+      if (res.ok) {
+        setReminder(next);
+      }
+      showToast(res.message);
+    } else {
+      setReminder(next);
+      showToast(next ? `Lembrete ativo às ${reminderTime}` : 'Lembrete desativado');
+    }
+  };
+
+  const handleReminderTimeChange = async (nextTime: string) => {
+    setReminderTime(nextTime);
+    if (reminder && configureReminder) {
+      const [h, m] = parseReminderHM(nextTime);
+      const res = await configureReminder(true, h, m, sport);
+      showToast(res.message);
+    }
+  };
+
+  const handleTestReminder = async () => {
+    if (!testReminder) {
+      showToast('Notificações disponíveis no telemóvel');
+      return;
+    }
+    const res = await testReminder(sport);
+    showToast(res.message);
+  };
+
+  const parseExMeta = (desc: string, idx: number) => {
+    const m = String(desc || '').match(/(\d+)\s*[×x]\s*(\d+)/i);
+    const sets = m ? Math.max(1, Math.min(6, Number(m[1]))) : 4;
+    const reps = m ? Math.max(1, Number(m[2])) : 10;
+    const load = idx % 2 === 0 ? 24 : 20;
+    return { sets, reps, load };
+  };
+
+  const openSmartwatch = () => {
+    const sIdx = Math.min(sec, Math.max(0, D.length - 1));
+    const firstEx = D[sIdx]?.it?.[0];
+    const meta = parseExMeta(firstEx?.[1] || '', 0);
+    setWatchSession({
+      screen: 'home',
+      secIdx: sIdx,
+      idx: 0,
+      set: 1,
+      sets: meta.sets,
+      load: meta.load,
+      reps: meta.reps,
+      rest: 75,
+      restTotal: 75,
+      completedKeys: [],
+    });
+    setWatchMode(true);
+  };
+
+  const renderSmartwatch = () => {
+    const w = watchSession;
+    if (!w) return null;
+    const secObj = D[w.secIdx] || D[0];
+    const list = secObj?.it || [];
+    const curEx = list[w.idx] || list[0];
+    const upd = (patch: Partial<typeof w>) => setWatchSession((prev) => (prev ? { ...prev, ...patch } : prev));
+
+    const tags = [
+      secObj?.g || 'Força',
+      isRunning ? 'Corrida' : sport,
+      EQ[eq]?.split(' ')[0] || 'Halteres',
+    ].slice(0, 3);
+
+    const handleCompleteSetOrExercise = () => {
+      const key = `${secObj.n}-${w.idx}`;
+      const nextCompleted = w.completedKeys.includes(key)
+        ? w.completedKeys
+        : [...w.completedKeys, key];
+
+      if (w.set < w.sets) {
+        upd({
+          screen: 'rest',
+          rest: 75,
+          restTotal: 75,
+          completedKeys: nextCompleted,
+        });
+      } else if (w.idx + 1 < list.length) {
+        upd({
+          screen: 'next',
+          completedKeys: nextCompleted,
+        });
+      } else {
+        upd({
+          screen: 'done',
+          completedKeys: nextCompleted,
+        });
+      }
+    };
+
+    const handleFinishRest = () => {
+      if (w.set < w.sets) {
+        upd({ screen: 'exercise', set: w.set + 1 });
+      } else if (w.idx + 1 < list.length) {
+        upd({ screen: 'next' });
+      } else {
+        upd({ screen: 'done' });
+      }
+    };
+
+    const handleStartNextExercise = (targetIdx: number) => {
+      const target = list[targetIdx];
+      const meta = parseExMeta(target?.[1] || '', targetIdx);
+      upd({
+        screen: 'exercise',
+        idx: targetIdx,
+        set: 1,
+        sets: meta.sets,
+        load: meta.load,
+        reps: meta.reps,
+      });
+    };
+
+    const handleFinishWatchWorkout = () => {
+      if (w.completedKeys.length > 0) {
+        setDone((prev) => {
+          const next = { ...prev };
+          for (const k of w.completedKeys) next[k] = true;
+          return next;
+        });
+      }
+      setWatchMode(false);
+      setWatchSession(null);
+      showToast('Treino do Smartwatch sincronizado com o telemóvel!');
+    };
+
+    const nextIdx = Math.min(w.idx + 1, Math.max(0, list.length - 1));
+    const circ = 2 * Math.PI * 36;
+    const frac = w.restTotal > 0 ? Math.max(0, Math.min(1, w.rest / w.restTotal)) : 0;
+
+    return (
+      <div className="watch-wrap">
+        <div className="watch-topbar">
+          <button
+            type="button"
+            className="watch-exit"
+            onClick={() => {
+              setWatchMode(false);
+              setWatchSession(null);
+            }}
+          >
+            ← Telemóvel
+          </button>
+          <span className="watch-status">⌚ Smartwatch · Sincronizado</span>
+        </div>
+
+        <div className="watch-bezel">
+          {w.screen === 'home' && (
+            <div
+              className="watch-home"
+              style={{
+                backgroundImage: `linear-gradient(180deg, rgba(8,14,32,0.45) 0%, rgba(8,14,32,0.88) 70%, rgba(8,14,32,0.96) 100%), url(${
+                  sport === 'Basquetebol' ? IMG_BASKET : IMG_GYM
+                })`,
+              }}
+            >
+              <div className="watch-home-body">
+                <small style={{ color: '#E2E8F0', fontSize: 12 }}>Próximo treino</small>
+                <h1 className="watch-title" style={{ marginTop: 18 }}>
+                  {DAYS[0][1]}-{String(DAYS[0][2]).split(' ')[0]}
+                </h1>
+                <small style={{ color: '#CBD5E1', display: 'block', marginTop: 10 }}>
+                  {list.length} exercícios · sessão às {reminderTime}
+                </small>
+                <button
+                  type="button"
+                  className="watch-cta coral"
+                  style={{ marginTop: 20 }}
+                  onClick={() => upd({ screen: 'exercise' })}
+                >
+                  Iniciar Treino
+                </button>
+              </div>
+            </div>
+          )}
+
+          {w.screen === 'exercise' && curEx && (
+            <div className="watch-screen">
+              <div className="watch-card">
+                <div className="watch-tags">
+                  {tags.map((t) => (
+                    <span key={t}>{t}</span>
+                  ))}
+                </div>
+                <h2 className="watch-ex-title">{curEx[0]}</h2>
+                <div className="watch-sets-row">
+                  <small>
+                    Série {w.set} de {w.sets}
+                  </small>
+                  <div className="watch-dots">
+                    {Array.from({ length: w.sets }).map((_, i) => (
+                      <i
+                        key={i}
+                        className={
+                          i < w.set - 1 ? 'done' : i === w.set - 1 ? 'cur' : ''
+                        }
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div className="watch-steppers">
+                  <div className="watch-step">
+                    <small>Carga</small>
+                    <div className="watch-ctl">
+                      <button
+                        type="button"
+                        aria-label="Menos carga"
+                        onClick={() => upd({ load: Math.max(0, w.load - 2) })}
+                      >
+                        −
+                      </button>
+                      <span>
+                        <b>{w.load}</b>
+                        <em>kg</em>
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Mais carga"
+                        onClick={() => upd({ load: w.load + 2 })}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                  <div className="watch-step">
+                    <small>Repetições</small>
+                    <div className="watch-ctl">
+                      <button
+                        type="button"
+                        aria-label="Menos repetições"
+                        onClick={() => upd({ reps: Math.max(1, w.reps - 1) })}
+                      >
+                        −
+                      </button>
+                      <span>
+                        <b>{w.reps}</b>
+                        <em>reps</em>
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Mais repetições"
+                        onClick={() => upd({ reps: w.reps + 1 })}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="watch-cta lime"
+                onClick={handleCompleteSetOrExercise}
+              >
+                {w.set < w.sets ? 'Concluir exercício' : 'Concluir'}
+              </button>
+            </div>
+          )}
+
+          {w.screen === 'rest' && (
+            <div className="watch-screen" style={{ justifyContent: 'space-between' }}>
+              <div className="watch-rest-row">
+                <svg width="96" height="96" viewBox="0 0 84 84" role="img" aria-label="Tempo de descanso">
+                  <circle cx="42" cy="42" r="36" fill="none" stroke="#223055" strokeWidth="7" />
+                  <circle
+                    cx="42"
+                    cy="42"
+                    r="36"
+                    fill="none"
+                    stroke="var(--lime)"
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                    strokeDasharray={`${circ * frac} ${circ}`}
+                    transform="rotate(-90 42 42)"
+                  />
+                  <text
+                    x="42"
+                    y="47"
+                    textAnchor="middle"
+                    fontSize="16"
+                    fontWeight="800"
+                    fill="#FFFFFF"
+                    style={{ fontFamily: 'var(--disp)' }}
+                  >
+                    {fmtMS(w.rest)}
+                  </text>
+                </svg>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <h2 style={{ margin: 0, fontSize: 16 }}>Descanso</h2>
+                  <small className="mu" style={{ display: 'block', marginTop: 4 }}>
+                    Próxima série em {fmtMS(w.rest)}
+                  </small>
+                  <div className="watch-rest-btns">
+                    <button
+                      type="button"
+                      onClick={() => upd({ rest: Math.max(0, w.rest - 15) })}
+                    >
+                      −15s
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        upd({
+                          rest: w.rest + 15,
+                          restTotal: Math.max(w.restTotal, w.rest + 15),
+                        })
+                      }
+                    >
+                      +15s
+                    </button>
+                    <button
+                      type="button"
+                      className="skip"
+                      onClick={handleFinishRest}
+                    >
+                      Saltar
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="watch-cta lime"
+                onClick={handleFinishRest}
+              >
+                Concluir descanso
+              </button>
+            </div>
+          )}
+
+          {w.screen === 'next' && (
+            <div className="watch-screen">
+              <h2 style={{ margin: '2px 0 10px', fontSize: 16 }}>A seguir</h2>
+              <div className="watch-next-list">
+                {list.slice(Math.max(0, w.idx), Math.max(0, w.idx) + 3).map((item: any, offset: number) => {
+                  const realIdx = Math.max(0, w.idx) + offset;
+                  const meta = parseExMeta(item[1], realIdx);
+                  const isActive = realIdx === nextIdx;
+                  return (
+                    <button
+                      key={item[0]}
+                      type="button"
+                      className={`watch-next-item ${isActive ? 'on' : ''}`}
+                      onClick={() => handleStartNextExercise(realIdx)}
+                    >
+                      <span>
+                        <b>{item[0]}</b>
+                        <small>
+                          {meta.sets} séries · {meta.reps} reps
+                        </small>
+                      </span>
+                      <strong className={isActive ? 'lime' : ''}>{meta.load} kg</strong>
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                className="watch-cta lime"
+                onClick={() => handleStartNextExercise(nextIdx)}
+              >
+                Começar
+              </button>
+            </div>
+          )}
+
+          {w.screen === 'done' && (
+            <div className="watch-screen" style={{ justifyContent: 'center' }}>
+              <div className="watch-done-card">
+                <div className="watch-done-icon">
+                  <Icon name="ok" size={32} />
+                </div>
+                <h2 style={{ margin: '12px 0 6px', fontSize: 18 }}>Treino concluído</h2>
+                <small className="mu" style={{ display: 'block', marginBottom: 18 }}>
+                  Boa! Aceda aos detalhes no telemóvel
+                </small>
+                <button
+                  type="button"
+                  className="watch-cta lime"
+                  style={{ marginTop: 0 }}
+                  onClick={handleFinishWatchWorkout}
+                >
+                  Terminar
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // Métricas reais do atleta (calculadas a partir de treinos concluídos, corridas e user_scores)
+  const completedCount = Object.values(done).filter(Boolean).length;
+  const realRunsCount = runHistory.filter((r) => r && r.id !== 'sample-1').length;
+  const livePoints = Math.max(scorePoints, completedCount * 25 + realRunsCount * 50);
+  const athleteLevel = 1 + Math.floor(livePoints / 100);
+  const xpInLevel = livePoints % 100;
+  const liveStreak =
+    completedCount > 0 || realRunsCount > 0 ? Math.max(1, streakDays) : streakDays;
 
   // Apaga tudo e volta ao ecrã inicial para criar um plano novo
   const wipeAll = () => {
@@ -762,6 +1822,12 @@ export default function FitPlanMobile({
     try { reg = storage.getItem('ft_teams'); } catch {}
     try { storage.clear(); } catch {}
     try { if (reg) storage.setItem('ft_teams', reg); } catch {}
+    setAvatarUrl(null);
+    setLbData({});
+    setRankSport('');
+    setScorePoints(0);
+    setStreakDays(0);
+    setLastActivityOn(null);
     setRole('atleta');
     setObRole(null);
     setCoStep(0);
@@ -906,11 +1972,48 @@ export default function FitPlanMobile({
     setExpAth(null);
   };
 
-  // Atleta: entrar numa equipa (só leitura)
-  const joinTeam = (raw: string): boolean => {
+  // Atleta: entrar numa equipa (Supabase online + fallback local/DEMO)
+  const joinTeam = async (raw: string): Promise<boolean> => {
     const c = (raw || '').trim().toUpperCase();
     if (!c) return false;
-    const t = c === 'DEMO' ? DEMO_TEAM : readRegistry()[c];
+
+    if (c === 'DEMO') {
+      setTeam({ code: 'DEMO' });
+      setCloudTeam(null);
+      setJoinCode('');
+      showToast(`Entraste na equipa ${DEMO_TEAM.teamName}`);
+      return true;
+    }
+
+    if (authStatus === 'authenticated' && joinTeamByCode) {
+      const ovrEstimate = Math.min(99, 65 + Math.min(18, Math.floor(livePoints / 50)) + Math.min(10, liveStreak) + lvl * 2);
+      const res = await joinTeamByCode(c, name, {
+        workouts: completedCount,
+        ovr: ovrEstimate,
+        streak: liveStreak,
+      });
+      if (res.team) {
+        setTeam({ code: res.team.code, teamName: res.team.teamName });
+        setCloudTeam(res.team);
+        setJoinCode('');
+        showToast(`Entraste na equipa ${res.team.teamName}`);
+        return true;
+      }
+      if (res.error) {
+        // Fallback local se existir no dispositivo
+        const localT = readRegistry()[c];
+        if (localT) {
+          setTeam({ code: c });
+          setJoinCode('');
+          showToast(`Entraste na equipa ${localT.teamName}`);
+          return true;
+        }
+        showToast(res.error);
+        return false;
+      }
+    }
+
+    const t = readRegistry()[c];
     if (!t) {
       showToast('Código de equipa não encontrado');
       return false;
@@ -919,6 +2022,101 @@ export default function FitPlanMobile({
     setJoinCode('');
     showToast(`Entraste na equipa ${t.teamName}`);
     return true;
+  };
+
+  const handleLeaveTeam = async () => {
+    const code = team?.code;
+    if (code && leaveTeamInCloud && authStatus === 'authenticated') {
+      await leaveTeamInCloud(code);
+    }
+    setTeam(null);
+    setCloudTeam(null);
+    setRankView('liga');
+    showToast('Saíste da equipa');
+  };
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthErr('');
+    setAuthInfo('');
+    const email = authEmail.trim();
+    if (!email || !email.includes('@')) {
+      setAuthErr('Indica um endereço de email válido.');
+      return;
+    }
+    if (authPassword.length < 6) {
+      setAuthErr('A palavra-passe deve ter pelo menos 6 caracteres.');
+      return;
+    }
+    if (authMode === 'signup' && authPassword !== authConfirm) {
+      setAuthErr('As palavras-passe não coincidem.');
+      return;
+    }
+
+    setAuthBusy(true);
+    try {
+      const action = authMode === 'login' ? signIn : signUp;
+      if (!action) {
+        setAuthErr('Serviço de autenticação indisponível.');
+        return;
+      }
+      const res = await action(email, authPassword);
+      if (res.error) {
+        setAuthErr(res.error);
+        return;
+      }
+      if (res.needsEmailConfirmation) {
+        setAuthInfo('Conta criada! Verifica o teu email para confirmar a conta e depois inicia sessão.');
+        setAuthMode('login');
+        setAuthPassword('');
+        setAuthConfirm('');
+        return;
+      }
+      if (res.user) {
+        setAuthUser(res.user);
+        setAuthStatus('authenticated');
+        setAuthPassword('');
+        setAuthConfirm('');
+        if (loadUserState) {
+          const loaded = await loadUserState();
+          if (loaded.state && Object.keys(loaded.state).length > 0) {
+            applyCloudState(loaded.state);
+            showToast('Treinos e perfil recuperados da tua conta!');
+          } else {
+            // Nova conta sem dados na cloud: limpa cache local anterior para começar de fresco
+            wipeAll();
+          }
+          setSyncStatus(loaded.error ? 'error' : 'saved');
+        }
+        setCloudHydrated(true);
+      }
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleAccountSignOut = async () => {
+    const ok = confirmAction
+      ? await confirmAction('Os teus treinos ficam guardados na tua conta. Queres terminar sessão neste dispositivo?')
+      : true;
+    if (!ok) return;
+
+    if (authStatus === 'authenticated' && authUser && cloudHydrated && saveUserState) {
+      await saveUserState({
+        role, onboarded, name, sport, sports, improve, lvl, eq, age, weight, height,
+        goal, days, sessMin, limits, done, chat, runHistory, reminder, watchSync,
+        coachProfile, roster, team,
+      });
+    }
+    if (signOut) {
+      await signOut();
+    }
+    wipeAll();
+    setAuthUser(null);
+    setCloudHydrated(false);
+    setSyncStatus('idle');
+    setAuthStatus('unauthenticated');
+    showToast('Sessão terminada');
   };
 
   const handleWipe = async () => {
@@ -980,13 +2178,25 @@ export default function FitPlanMobile({
         <div className="top home-top">
           <div>
             <h1>Olá {name}</h1>
-            <div className="streak">
-              <Icon name="fire" size={11} />
-              0 dias de streak
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <div className="streak">
+                <Icon name="fire" size={11} />
+                {liveStreak} {liveStreak === 1 ? 'dia' : 'dias'} de streak
+              </div>
+              {watchSync && (
+                <button
+                  type="button"
+                  className="streak"
+                  style={{ color: 'var(--lime)', border: '1px solid rgba(198,244,50,0.4)' }}
+                  onClick={openSmartwatch}
+                >
+                  ⌚ Smartwatch
+                </button>
+              )}
             </div>
             <small className="wk">Semana {week} · {isRunning ? 'Fase Corrida & Ritmo' : 'Fase 1'}</small>
           </div>
-          <div className="avatar">{(name || 'A').trim().charAt(0).toUpperCase()}</div>
+          {renderAvatar()}
         </div>
 
         {isRunning ? (
@@ -1339,9 +2549,17 @@ export default function FitPlanMobile({
           <button
             className="pill"
             style={{ background: isSimulating ? 'rgba(252,82,0,0.18)' : 'var(--s2)', color: isSimulating ? 'var(--strava)' : 'var(--mu)', border: '1px solid var(--line)' }}
-            onClick={() => {
-              setIsSimulating(!isSimulating);
-              showToast(!isSimulating ? '⚡ Modo Simulação Ativado' : '📍 GPS Real Ativado');
+            onClick={async () => {
+              const nextSim = !isSimulating;
+              if (!nextSim && requestGpsPermission) {
+                const perm = await requestGpsPermission();
+                if (!perm.granted) {
+                  showToast(perm.error || 'Permissão de GPS recusada');
+                  return;
+                }
+              }
+              setIsSimulating(nextSim);
+              showToast(nextSim ? '⚡ Modo Simulação Ativado' : '📍 GPS Nativo Ativado');
             }}
           >
             {isSimulating ? '⚡ Demo' : '📍 GPS'}
@@ -1560,22 +2778,30 @@ export default function FitPlanMobile({
     );
   };
 
-  // ── VISTA 1: RANK / RPG (ADAPTÁVEL A CORRIDA) ──
+  // ── VISTA 1: RANK / RPG (GLOBAL POR MODALIDADE · APENAS UTILIZADORES REAIS DA BD) ──
   const renderLeague = () => {
+    const isRankRunning = activeRankSport === 'Corrida';
+    const { ax: rankAx, vals: baseVals } = sportRadarFor(activeRankSport);
+    const progressBoost = Math.min(24, Math.floor(livePoints / 40) + Math.min(8, liveStreak) + lvl * 2);
+    const rankVals = baseVals.map((v, i) =>
+      Math.min(99, v + progressBoost + (i % 2 === 0 ? Math.min(6, completedCount) : Math.min(6, realRunsCount * 2)))
+    );
+    const accent = isRankRunning ? 'var(--strava)' : 'var(--lime)';
+
     const gr = [0.25, 0.5, 0.75, 1].map((k) => (
       <polygon
         key={k}
-        points={ax.map((_, i) => pt(i, 70 * k).join(',')).join(' ')}
+        points={rankAx.map((_, i) => pt(i, 70 * k).join(',')).join(' ')}
         fill="none"
         stroke="var(--line)"
       />
     ));
-    const poly = vals.map((v, i) => pt(i, (70 * v) / 99).join(',')).join(' ');
-    const dots = vals.map((v, i) => {
+    const poly = rankVals.map((v, i) => pt(i, (70 * v) / 99).join(',')).join(' ');
+    const dots = rankVals.map((v, i) => {
       const [x, y] = pt(i, (70 * v) / 99);
-      return <circle key={i} cx={x} cy={y} r="4" fill="var(--lime)" />;
+      return <circle key={i} cx={x} cy={y} r="4" fill={accent} />;
     });
-    const lb = ax.map((n, i) => {
+    const lb = rankAx.map((n, i) => {
       const [x, y] = pt(i, 88);
       return (
         <text
@@ -1591,57 +2817,78 @@ export default function FitPlanMobile({
       );
     });
 
-    const leaderboard = [
-      LG[0],
-      LG[1],
-      LG[2],
-      [`${name} (tu)`, 'A tua cidade', 0, isRunning ? 80 : 78],
-      LG[4],
-      LG[5],
-    ];
+    const lbEntry = lbData[activeRankSport];
+    const lbLoading = authStatus === 'authenticated' && !lbEntry;
+    const rows = lbEntry?.rows || [];
+    const myIdx = rows.findIndex((r) => r.isMe);
+    const meRow = myIdx >= 0 ? rows[myIdx] : null;
+    const myPos = myIdx >= 0 ? `#${myIdx + 1}` : '—';
+    const displayStreak = Math.max(liveStreak, meRow ? meRow.streak : 0);
+    const displayPoints = Math.max(livePoints, meRow ? meRow.points : 0);
+    const displayLevel = 1 + Math.floor(displayPoints / 100);
+    const displayXp = displayPoints % 100;
+    const displayOvr = Math.min(
+      99,
+      65 + Math.min(18, Math.floor(displayPoints / 50)) + Math.min(10, displayStreak) + lvl * 2
+    );
 
     return (
       <>
         <div className="top">
           <div>
-            <h1>Rank{isRunning ? ' Strava' : ''}</h1>
+            <h1>Rank Global</h1>
           </div>
-          <span className="tagchip">{isRunning ? 'Corrida' : sport} · Liga</span>
+          <span className="tagchip">{activeRankSport}</span>
         </div>
 
-        <div className="ovr" style={isRunning ? { borderColor: 'var(--strava)' } : {}}>
-          <div className="banner" style={{ backgroundImage: `url(${sport === 'Basquetebol' ? IMG_BASKET : IMG_GYM})` }} />
+        {rankSportList.length > 1 && (
+          <div className="sport-switch" role="tablist" aria-label="Mudar modalidade do ranking">
+            {rankSportList.map((sp) => (
+              <button
+                key={sp}
+                type="button"
+                className={sp === activeRankSport ? 'on' : ''}
+                onClick={() => setRankSport(sp)}
+              >
+                {sp}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="ovr" style={isRankRunning ? { borderColor: 'var(--strava)' } : {}}>
+          <div className="banner" style={{ backgroundImage: `url(${activeRankSport === 'Basquetebol' ? IMG_BASKET : IMG_GYM})` }} />
           <div className="ovr-body">
           <div className="row">
             <div className="who">
-              <div className="avatar" style={isRunning ? { background: 'var(--strava)', color: '#fff' } : {}}>{(name || 'A').trim().charAt(0).toUpperCase()}</div>
+              {renderAvatar('avatar', isRankRunning ? { background: 'var(--strava)', color: '#fff' } : {})}
               <div>
                 <h1 style={{ fontSize: 17 }}>{name}</h1>
-                <small>Nível 4 · {isRunning ? 'Maratonista de Elite' : `Lenda do ${sport.toLowerCase()}`}</small>
+                <small>Nível {displayLevel} · {isRankRunning ? 'Corredor FitPlan' : `Atleta de ${activeRankSport}`}</small>
               </div>
             </div>
             <div style={{ textAlign: 'right' }}>
-              <div className="n" style={isRunning ? { color: 'var(--strava)' } : {}}>{isRunning ? 80 : 78}</div>
+              <div className="n" style={isRankRunning ? { color: 'var(--strava)' } : {}}>{displayOvr}</div>
               <small>OVR</small>
             </div>
           </div>
           <div style={{ marginTop: 18, display: 'flex', justifyContent: 'space-between' }}>
-            <small>Progresso para o nível 5</small>
-            <small>0/100 XP</small>
+            <small>Progresso para o nível {displayLevel + 1}</small>
+            <small>{displayXp}/100 XP ({displayPoints} pts)</small>
           </div>
-          {renderProgressBar(0, isRunning ? 'var(--strava)' : 'var(--lime)', 'margin-top:6px')}
+          {renderProgressBar(displayXp, accent, 'margin-top:6px')}
               <div className="stats">
             <div>
-              <b>#4</b>
-              <small>Liga</small>
+              <b>{myPos}</b>
+              <small>Global</small>
             </div>
             <div>
-              <b>0 d</b>
+              <b>{displayStreak} d</b>
               <small>Sequência</small>
             </div>
             <div>
-              <b>{tot()}</b>
-              <small>{isRunning ? 'Treinos' : 'Tarefas'}</small>
+              <b>{Math.max(completedCount, meRow ? meRow.completed : 0)}</b>
+              <small>{isRankRunning ? 'Treinos' : 'Tarefas'}</small>
             </div>
           </div>
           </div>
@@ -1650,7 +2897,7 @@ export default function FitPlanMobile({
         <div className="card">
           <svg viewBox="-30 0 300 200" width="100%" role="img" aria-label="Radar de atributos">
             {gr}
-            <polygon points={poly} fill={isRunning ? 'rgba(252,82,0,.18)' : 'rgba(198,244,50,.18)'} stroke={isRunning ? 'var(--strava)' : 'var(--lime)'} strokeWidth="2" />
+            <polygon points={poly} fill={isRankRunning ? 'rgba(252,82,0,.18)' : 'rgba(198,244,50,.18)'} stroke={accent} strokeWidth="2" />
             {dots}
             {lb}
           </svg>
@@ -1658,39 +2905,92 @@ export default function FitPlanMobile({
 
         <h2>Atributos do atleta</h2>
         <div className="card" style={{ marginTop: 8 }}>
-          {ax.map((n, i) => (
+          {rankAx.map((n, i) => (
             <div key={i} className="at" style={i === 0 ? { marginTop: 0 } : {}}>
               <span>{n}</span>
               <b>
-                {vals[i]}
+                {rankVals[i]}
                 <small> / 99</small>
               </b>
-              {renderProgressBar(vals[i] / 0.99, isRunning ? (i === 0 ? 'var(--strava)' : i % 2 ? 'var(--coral)' : 'var(--lime)') : i % 2 ? 'var(--coral)' : 'var(--lime)')}
+              {renderProgressBar(rankVals[i] / 0.99, isRankRunning ? (i === 0 ? 'var(--strava)' : i % 2 ? 'var(--coral)' : 'var(--lime)') : i % 2 ? 'var(--coral)' : 'var(--lime)')}
             </div>
           ))}
         </div>
 
-        <h2>Classificação · liga 4</h2>
-        {leaderboard.map((l, i) => (
-          <div key={i} className={`lg ${l[0].includes('tu') ? 'me' : ''}`} style={isRunning && l[0].includes('tu') ? { borderColor: 'var(--strava)' } : {}}>
-            <b className="mu">#{i + 1}</b>
-            <span className="av" style={isRunning && l[0].includes('tu') ? { background: 'var(--strava)' } : {}}>{l[0][0]}</span>
-            <span>
-              <b>{l[0]}</b>
-              <br />
-              <small>
-                {l[1]} · {l[2]} dias seguidos
-              </small>
-            </span>
-            <b style={{ color: isRunning ? 'var(--strava)' : 'var(--lime)', fontSize: 18 }}>{l[3]}</b>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', marginTop: 22 }}>
+          <h2 style={{ margin: 0 }}>Classificação Global · {activeRankSport}</h2>
+          {authStatus === 'authenticated' && (
+            <button
+              type="button"
+              style={{ fontSize: 11.5, color: 'var(--lime)', fontWeight: 600 }}
+              onClick={() => setLbNonce((n) => n + 1)}
+            >
+              Atualizar
+            </button>
+          )}
+        </div>
+
+        {authStatus !== 'authenticated' ? (
+          <div className="card" style={{ marginTop: 10 }}>
+            <b style={{ display: 'block', marginBottom: 4 }}>Inicia sessão para veres o ranking global</b>
+            <small className="mu">O ranking global mostra apenas atletas reais registados em {activeRankSport}.</small>
           </div>
-        ))}
+        ) : lbLoading ? (
+          <div className="card" style={{ marginTop: 10 }}>
+            <small className="mu">A carregar atletas de {activeRankSport}…</small>
+          </div>
+        ) : lbEntry?.error ? (
+          <div className="card" style={{ marginTop: 10, borderColor: 'var(--coral)' }}>
+            <small style={{ color: 'var(--coral)' }}>{lbEntry.error}</small>
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="card" style={{ marginTop: 10 }}>
+            <b style={{ display: 'block', marginBottom: 4 }}>Ainda não há atletas neste ranking</b>
+            <small className="mu">
+              Só aparecem utilizadores registados na base de dados com a modalidade {activeRankSport}.
+            </small>
+          </div>
+        ) : (
+          rows.map((r, i) => (
+            <div
+              key={r.userId}
+              className={`lg ${r.isMe ? 'me' : ''}`}
+              style={isRankRunning && r.isMe ? { borderColor: 'var(--strava)' } : {}}
+            >
+              <b className="mu">#{i + 1}</b>
+              <span
+                className="av"
+                style={isRankRunning && r.isMe ? { background: 'var(--strava)', color: '#fff' } : {}}
+              >
+                {r.avatarUrl ? (
+                  <img src={r.avatarUrl} alt={r.name} />
+                ) : (
+                  (r.name || '?').trim().charAt(0).toUpperCase()
+                )}
+              </span>
+              <span>
+                <b>
+                  {r.name}
+                  {r.isMe ? ' (tu)' : ''}
+                </b>
+                <br />
+                <small>
+                  {r.streak} d seguidos ·{' '}
+                  {isRankRunning
+                    ? `${r.distanceKm.toFixed(1)} km · ${r.runs} corridas`
+                    : `${r.completed} exercícios`}
+                </small>
+              </span>
+              <b style={{ color: accent, fontSize: 16 }}>{r.points} pts</b>
+            </div>
+          ))
+        )}
       </>
     );
   };
 
   // ── MODO COACH / EQUIPA ──
-  const dataFor = (sp: string) => (sp === 'Corrida' ? RUNNING_D : BASKETBALL_D);
+  const dataFor = (sp: string) => sportPlanFor(sp);
   const initial = (name || 'A').trim().charAt(0).toUpperCase();
 
   const rankRows = (r: any[], sessions: number) =>
@@ -1716,7 +3016,7 @@ export default function FitPlanMobile({
             <div className="streak">Coach · {cp.sport}</div>
             <small className="wk">{cp.teamName}</small>
           </div>
-          <div className="avatar">{initial}</div>
+          <div className="avatar">{avatarUrl ? <img src={avatarUrl} alt="Foto de perfil" /> : initial}</div>
         </div>
 
         <div className="card codecard">
@@ -1905,6 +3205,7 @@ export default function FitPlanMobile({
         </div>
       </div>
       <div className="card setcard">
+        {renderAvatarEditor()}
         <label htmlFor="cn">Nome</label>
         <input id="cn" value={name} onChange={(e) => setName(e.target.value)} maxLength={20} />
         <label htmlFor="ct">Nome da equipa</label>
@@ -1919,21 +3220,55 @@ export default function FitPlanMobile({
         <label>Código da equipa</label>
         <div className="code sm">{coachProfile?.code}</div>
       </div>
+      <div className="card setcard">
+        <label>Conta & Sincronização</label>
+        {authUser ? (
+          <>
+            <p style={{ margin: '2px 0 4px', fontWeight: 600 }}>{authUser.email}</p>
+            <small className="mu" style={{ display: 'block', marginBottom: 12 }}>
+              {syncStatus === 'saving'
+                ? 'A sincronizar na cloud…'
+                : syncStatus === 'error'
+                ? 'Erro de sincronização (guardado localmente)'
+                : 'Sincronizado na cloud · disponível noutros dispositivos'}
+            </small>
+            <button className="danger" style={{ marginTop: 0 }} onClick={handleAccountSignOut}>
+              Terminar sessão
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="mu" style={{ margin: '0 0 10px' }}>Modo local ativo. Inicia sessão para guardar a equipa na cloud.</p>
+            <button className="cta alt" style={{ marginTop: 0 }} onClick={() => (openLogin ? openLogin() : setAuthStatus('unauthenticated'))}>
+              Entrar / Criar conta
+            </button>
+          </>
+        )}
+      </div>
       <button className="danger" onClick={handleWipe}>
-        {resetPending ? 'Toca outra vez para sair' : 'Fazer logout'}
+        {resetPending ? 'Toca outra vez para reiniciar' : 'Reiniciar dados locais'}
       </button>
     </>
   );
 
-  // Atleta: vista da equipa, só leitura
+  // Atleta: vista da equipa (cloud em tempo real + fallback local/DEMO)
   const renderTeamView = () => {
-    const t = team ? (team.code === 'DEMO' ? DEMO_TEAM : readRegistry()[team.code]) : null;
+    const t = team
+      ? team.code === 'DEMO'
+        ? DEMO_TEAM
+        : cloudTeam && cloudTeam.code === team.code
+        ? cloudTeam
+        : readRegistry()[team.code]
+      : null;
     if (!t) {
       return (
         <div className="card">
           <b>Equipa indisponível</b>
-          <small style={{ display: 'block', margin: '4px 0 12px' }}>Esta equipa já não está disponível neste dispositivo.</small>
-          <button className="danger" onClick={() => { setTeam(null); setRankView('liga'); }}>Sair da equipa</button>
+          <small style={{ display: 'block', margin: '4px 0 12px' }}>Não foi possível carregar os dados desta equipa.</small>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="cta alt" style={{ marginTop: 0, flex: 1 }} onClick={() => setTeamNonce((n) => n + 1)}>Tentar novamente</button>
+            <button className="danger" style={{ marginTop: 0, flex: 1 }} onClick={handleLeaveTeam}>Sair da equipa</button>
+          </div>
         </div>
       );
     }
@@ -1983,13 +3318,13 @@ export default function FitPlanMobile({
     );
   };
 
-  // Rank do atleta: liga, ou equipa (se tiver entrado numa)
+  // Rank do atleta: Global (da mesma modalidade) + Equipa (se tiver entrado numa com coach)
   const renderRank = () => {
     if (!team) return renderLeague();
     return (
       <>
         <div className="seg2">
-          <button className={rankView === 'liga' ? 'on' : ''} onClick={() => setRankView('liga')}>Liga</button>
+          <button className={rankView === 'liga' ? 'on' : ''} onClick={() => setRankView('liga')}>Global</button>
           <button className={rankView === 'equipa' ? 'on' : ''} onClick={() => setRankView('equipa')}>Equipa</button>
         </div>
         {rankView === 'equipa' ? renderTeamView() : renderLeague()}
@@ -2010,10 +3345,15 @@ export default function FitPlanMobile({
 
       <div className="msgs">
         {chat.map((m, i) => (
-          <div key={i} className={`m ${m[0]}`}>
+          <div key={i} className={`m ${m[0]}`} style={{ whiteSpace: 'pre-wrap' }}>
             {m[1]}
           </div>
         ))}
+        {chatLoading && (
+          <div className="m c" style={{ opacity: 0.75, fontStyle: 'italic' }}>
+            A pensar…
+          </div>
+        )}
       </div>
 
       <div className="compose">
@@ -2023,7 +3363,7 @@ export default function FitPlanMobile({
             ? ['Como aquecer?', 'O que comer pré-treino?', 'Qual o meu ritmo ideal de corrida?', 'Como melhorar a cadência?']
             : ['Como aquecer?', 'O que comer pré-treino?', 'Dor no joelho']
           ).map((q) => (
-            <button key={q} onClick={() => handleAsk(q)}>
+            <button key={q} disabled={chatLoading} onClick={() => handleAsk(q)}>
               {q}
             </button>
           ))}
@@ -2041,8 +3381,15 @@ export default function FitPlanMobile({
             placeholder={isRunning ? "Pergunta ao teu coach de corrida..." : "Pergunta ao teu coach"}
             aria-label="Mensagem"
             autoComplete="off"
+            disabled={chatLoading}
           />
-          <button type="submit" className="send" aria-label="Enviar" style={isRunning ? { background: 'var(--strava)', color: '#fff' } : {}}>
+          <button
+            type="submit"
+            className="send"
+            aria-label="Enviar"
+            disabled={chatLoading || !chatInput.trim()}
+            style={isRunning ? { background: 'var(--strava)', color: '#fff' } : {}}
+          >
             <Icon name="send" />
           </button>
         </form>
@@ -2061,6 +3408,7 @@ export default function FitPlanMobile({
       </div>
 
       <div className="card setcard">
+      {renderAvatarEditor()}
       <label htmlFor="nm">Nome</label>
       <input
         id="nm"
@@ -2157,14 +3505,74 @@ export default function FitPlanMobile({
       </div>
 
       <div className="card setcard toggles">
-        <button className="tg" role="switch" aria-checked={reminder} onClick={() => setReminder(!reminder)}>
-          <span><b>Lembrete de treino</b><small>Todos os dias nos horários de treino</small></span>
+        <button className="tg" role="switch" aria-checked={reminder} onClick={handleToggleReminder}>
+          <span>
+            <b>Lembrete de treino</b>
+            <small>{reminder ? `Ativo · todos os dias às ${reminderTime}` : 'Recebe uma notificação diária para treinar'}</small>
+          </span>
           <i className={`sw ${reminder ? 'on' : ''}`} />
         </button>
-        <button className="tg" role="switch" aria-checked={watchSync} onClick={() => setWatchSync(!watchSync)}>
-          <span><b>Smartwatch</b><small>Sincronizar treino e frequência cardíaca</small></span>
+        {reminder && (
+          <div style={{ padding: '4px 0 12px', borderBottom: '1px solid var(--line)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <input
+                type="time"
+                aria-label="Hora do lembrete"
+                value={reminderTime}
+                onChange={(e) => handleReminderTimeChange(e.target.value)}
+                style={{ flex: 1, height: 38 }}
+              />
+              <button
+                type="button"
+                className="avatar-btn"
+                onClick={handleTestReminder}
+              >
+                Testar
+              </button>
+            </div>
+            <div className="opts" style={{ gap: 6 }}>
+              {['07:30', '11:00', '18:00', '20:00'].map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={reminderTime === t ? 'on' : ''}
+                  style={{ padding: '6px 10px', fontSize: 11.5 }}
+                  onClick={() => handleReminderTimeChange(t)}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <button
+          className="tg"
+          role="switch"
+          aria-checked={watchSync}
+          onClick={() => {
+            const next = !watchSync;
+            setWatchSync(next);
+            showToast(next ? '⌚ Smartwatch ligado! Podes abrir o modo relógio.' : 'Smartwatch desligado');
+          }}
+        >
+          <span>
+            <b>Smartwatch</b>
+            <small>{watchSync ? 'Conectado · treino sincronizado com o relógio' : 'Sincronizar treino e séries no relógio'}</small>
+          </span>
           <i className={`sw ${watchSync ? 'on' : ''}`} />
         </button>
+        {watchSync && (
+          <div style={{ padding: '2px 0 12px' }}>
+            <button
+              type="button"
+              className="cta alt"
+              style={{ marginTop: 0, height: 42, fontSize: 13 }}
+              onClick={openSmartwatch}
+            >
+              ⌚ Abrir modo Smartwatch
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="card setcard">
@@ -2172,7 +3580,7 @@ export default function FitPlanMobile({
         {team ? (
           <>
             <p className="mu" style={{ margin: '0 0 10px' }}>Estás na equipa {team.code}. Podes acompanhar o progresso da equipa no Rank, sem alterar nada.</p>
-            <button className="danger" style={{ marginTop: 0 }} onClick={() => { setTeam(null); setRankView('liga'); showToast('Saíste da equipa'); }}>Sair da equipa</button>
+            <button className="danger" style={{ marginTop: 0 }} onClick={handleLeaveTeam}>Sair da equipa</button>
           </>
         ) : (
           <>
@@ -2195,8 +3603,36 @@ export default function FitPlanMobile({
         Atualizar plano
       </button>
 
+      <div className="card setcard" style={{ marginTop: 18 }}>
+        <label>Conta & Sincronização Cloud</label>
+        {authUser ? (
+          <>
+            <p style={{ margin: '2px 0 4px', fontWeight: 600 }}>{authUser.email}</p>
+            <small className="mu" style={{ display: 'block', marginBottom: 12 }}>
+              {syncStatus === 'saving'
+                ? 'A guardar alterações na cloud…'
+                : syncStatus === 'error'
+                ? 'Sem ligação à cloud (guardado localmente)'
+                : 'Treinos sincronizados · podes abrir a conta noutro dispositivo'}
+            </small>
+            <button className="danger" style={{ marginTop: 0 }} onClick={handleAccountSignOut}>
+              Terminar sessão
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="mu" style={{ margin: '0 0 10px' }}>
+              Modo local. Cria conta ou inicia sessão para não perderes os treinos se mudares de telemóvel.
+            </p>
+            <button className="cta alt" style={{ marginTop: 0 }} onClick={() => (openLogin ? openLogin() : setAuthStatus('unauthenticated'))}>
+              Entrar / Criar conta
+            </button>
+          </>
+        )}
+      </div>
+
       <button className="danger" onClick={handleWipe}>
-        {resetPending ? 'Toca outra vez para sair' : 'Fazer logout'}
+        {resetPending ? 'Toca outra vez para reiniciar' : 'Reiniciar plano'}
       </button>
     </>
   );
@@ -2322,8 +3758,8 @@ export default function FitPlanMobile({
         </div>
         <div className="card">
           <div className="xprow"><b>Experiência ganha</b><span className="gain">+25 XP</span></div>
-          {renderProgressBar(25, 'var(--lime)', 'margin-top:10px')}
-          <small>25/100 XP para o nível 5</small>
+          {renderProgressBar(xpInLevel, 'var(--lime)', 'margin-top:10px')}
+          <small>{xpInLevel}/100 XP para o nível {athleteLevel + 1}</small>
         </div>
         <div className="card">
           <b>Atributos melhorados</b>
@@ -2834,8 +4270,64 @@ export default function FitPlanMobile({
         label { font-size: 12px; color: var(--mu); font-weight: 500; }
         input, select { height: 44px; border-radius: 12px; font-size: 13.5px; }
 
-        .avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--lime); color: var(--bg); display: grid; place-items: center; font: 800 20px var(--disp); flex: none; }
+        .avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--lime); color: var(--bg); display: grid; place-items: center; font: 800 20px var(--disp); flex: none; overflow: hidden; }
+        .top > .avatar, .who > .avatar { flex: 0 0 44px !important; width: 44px; height: 44px; min-width: 0; }
+        .top > .avatar { margin-left: auto; }
+        .avatar img, .av img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 50%; }
         .avatar.ia { width: 40px; height: 40px; font-size: 14px; }
+        .home-top { align-items: flex-start; justify-content: space-between; }
+        .home-top > div:first-child { flex: 1; min-width: 0; }
+        .avatar-edit { display: flex; align-items: center; gap: 14px; margin: 4px 0 6px; }
+        .avatar-edit .avatar { width: 72px; height: 72px; flex: 0 0 72px; font-size: 28px; }
+        .avatar-edit .grow { flex: 1; min-width: 0; }
+        .avatar-btn { display: inline-flex; align-items: center; justify-content: center; height: 38px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--s2); color: var(--tx); font-size: 13px; font-weight: 600; cursor: pointer; }
+        .sport-switch { display: flex; gap: 6px; overflow-x: auto; margin: 2px 0 12px; }
+        .sport-switch button { flex: none; height: 32px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line); background: var(--s1); color: var(--mu); font-size: 12.5px; font-weight: 500; }
+        .sport-switch button.on { background: var(--tx); color: var(--bg); border-color: var(--tx); font-weight: 600; }
+
+        /* ── MODO SMARTWATCH (5 ECRÃS FIGMA) ── */
+        .watch-wrap { display: flex; flex-direction: column; align-items: center; padding: 6px 0 20px; }
+        .watch-topbar { width: 100%; display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+        .watch-exit { height: 34px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--s1); color: var(--tx); font-size: 12.5px; font-weight: 600; }
+        .watch-status { font-size: 11.5px; color: var(--lime); font-weight: 600; }
+        .watch-bezel { width: 100%; max-width: 310px; min-height: 360px; background: #070D21; border: 3px solid #26335F; border-radius: 36px; overflow: hidden; box-shadow: 0 18px 40px rgba(0,0,0,0.55); display: flex; flex-direction: column; }
+        .watch-home { flex: 1; min-height: 360px; background-size: cover; background-position: center; display: flex; align-items: flex-end; padding: 20px 18px; }
+        .watch-home-body { width: 100%; }
+        .watch-title { font-family: var(--disp); font-size: 20px; line-height: 1.25; color: #FFFFFF; margin: 0; }
+        .watch-screen { flex: 1; min-height: 360px; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
+        .watch-card { background: #101A38; border: 1px solid #24335D; border-radius: 22px; padding: 14px; }
+        .watch-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+        .watch-tags span { background: #1D2B52; color: #9FB2DB; border-radius: 99px; padding: 3px 9px; font-size: 10.5px; font-weight: 600; }
+        .watch-ex-title { font-family: var(--disp); font-size: 17px; line-height: 1.25; margin: 0 0 10px; color: #FFFFFF; }
+        .watch-sets-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+        .watch-sets-row small { color: var(--mu); font-size: 11px; }
+        .watch-dots { display: flex; align-items: center; gap: 5px; }
+        .watch-dots i { width: 8px; height: 5px; border-radius: 99px; background: #26335F; display: block; }
+        .watch-dots i.done { background: #14B8A6; }
+        .watch-dots i.cur { width: 20px; background: var(--lime); }
+        .watch-steppers { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .watch-step { background: #1A274D; border-radius: 14px; padding: 8px 6px; text-align: center; }
+        .watch-step small { display: block; font-size: 10.5px; color: var(--mu); margin-bottom: 4px; }
+        .watch-ctl { display: flex; align-items: center; justify-content: space-between; gap: 2px; }
+        .watch-ctl button { width: 24px; height: 24px; border-radius: 50%; background: rgba(255,255,255,0.08); color: #FFFFFF; font-size: 15px; font-weight: 700; display: grid; place-items: center; }
+        .watch-ctl b { font-family: var(--disp); font-size: 18px; color: #FFFFFF; }
+        .watch-ctl em { font-style: normal; font-size: 10px; color: var(--mu); margin-left: 2px; }
+        .watch-cta { width: 100%; height: 46px; border-radius: 14px; font-family: var(--disp); font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+        .watch-cta.lime { background: var(--lime); color: #080E20; }
+        .watch-cta.coral { background: var(--coral); color: #FFFFFF; }
+        .watch-rest-row { display: flex; align-items: center; gap: 12px; margin-top: 38px; }
+        .watch-rest-btns { display: flex; gap: 5px; margin-top: 10px; }
+        .watch-rest-btns button { height: 28px; padding: 0 9px; border-radius: 99px; background: #1B284D; color: #FFFFFF; font-size: 11px; font-weight: 600; }
+        .watch-rest-btns button.skip { background: var(--lime); color: #080E20; font-weight: 700; }
+        .watch-next-list { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+        .watch-next-item { width: 100%; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 11px 12px; border-radius: 16px; border: 1px solid rgba(245,247,255,0.35); background: transparent; color: #FFFFFF; }
+        .watch-next-item.on { border-color: var(--lime); background: rgba(198,244,50,0.06); }
+        .watch-next-item b { display: block; font-size: 12.5px; font-family: var(--disp); }
+        .watch-next-item small { color: var(--mu); font-size: 10.5px; }
+        .watch-next-item strong { font-family: var(--disp); font-size: 13px; white-space: nowrap; }
+        .watch-next-item strong.lime { color: var(--lime); }
+        .watch-done-card { background: #1E2C50; border-radius: 24px; padding: 24px 18px; text-align: center; }
+        .watch-done-icon { width: 64px; height: 64px; border-radius: 50%; background: var(--lime); color: #080E20; display: grid; place-items: center; margin: 0 auto; }
         .home-top { align-items: flex-start; }
         .home-top h1 { font-size: 24px; margin-bottom: 6px; }
         .home-top .wk { display: block; margin-top: 8px; }
@@ -2909,8 +4401,8 @@ export default function FitPlanMobile({
         .ovr .n { font-family: var(--disp); font-size: 38px; }
         .stats div { border: 1px solid var(--line); background: transparent; }
         .stats b { font-family: var(--disp); font-size: 16px; }
-        .lg { grid-template-columns: 22px 1fr auto; background: transparent; border: 1px solid var(--bd); border-radius: 14px; padding: 10px 14px; }
-        .lg .av { display: none; }
+        .lg { grid-template-columns: 28px 36px 1fr auto; background: transparent; border: 1px solid var(--bd); border-radius: 14px; padding: 10px 14px; }
+        .lg .av { display: grid; width: 36px; height: 36px; font-size: 14px; overflow: hidden; }
         .lg.me { border-color: var(--lime); background: transparent; }
         .lg.me > b.mu { color: var(--lime); }
 
@@ -2997,7 +4489,119 @@ export default function FitPlanMobile({
         .seg2 button.on { background: var(--lime); color: var(--bg); font-weight: 600; }
       `}</style>
 
-      {!onboarded && !obRole ? (
+      {authStatus === 'checking' ? (
+        <main style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '80vh', textAlign: 'center' }}>
+          <img src={LOGO_FULL} alt="FitPlan" style={{ width: 170, height: 'auto', borderRadius: 24, marginBottom: 18 }} />
+          <p className="mu">A verificar a tua conta…</p>
+        </main>
+      ) : authStatus === 'unauthenticated' ? (
+        <main>
+          <div style={{ textAlign: 'center', marginTop: 8 }}>
+            <img src={LOGO_FULL} alt="FitPlan" style={{ width: 175, height: 'auto', borderRadius: 24 }} />
+          </div>
+          <h1 style={{ marginTop: 18, textAlign: 'center' }}>
+            {authMode === 'login' ? 'Bem-vindo de volta' : 'Cria a tua conta'}
+          </h1>
+          <p className="mu" style={{ textAlign: 'center', margin: '6px 0 18px' }}>
+            {authMode === 'login'
+              ? 'Entra para recuperar o teu plano, treinos e corridas em qualquer dispositivo.'
+              : 'Guarda o teu plano e evolução na cloud para acederes em qualquer dispositivo.'}
+          </p>
+
+          <div className="seg2">
+            <button
+              type="button"
+              className={authMode === 'login' ? 'on' : ''}
+              onClick={() => { setAuthMode('login'); setAuthErr(''); setAuthInfo(''); }}
+            >
+              Entrar
+            </button>
+            <button
+              type="button"
+              className={authMode === 'signup' ? 'on' : ''}
+              onClick={() => { setAuthMode('signup'); setAuthErr(''); setAuthInfo(''); }}
+            >
+              Criar conta
+            </button>
+          </div>
+
+          <form className="card setcard" onSubmit={handleAuthSubmit}>
+            <label htmlFor="auth-email" style={{ marginTop: 0 }}>Email</label>
+            <input
+              id="auth-email"
+              type="email"
+              autoComplete="email"
+              placeholder="nome@exemplo.com"
+              value={authEmail}
+              onChange={(e) => setAuthEmail(e.target.value)}
+              disabled={authBusy}
+            />
+
+            <label htmlFor="auth-pass">Palavra-passe</label>
+            <input
+              id="auth-pass"
+              type="password"
+              autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
+              placeholder="Mínimo 6 caracteres"
+              value={authPassword}
+              onChange={(e) => setAuthPassword(e.target.value)}
+              disabled={authBusy}
+            />
+
+            {authMode === 'signup' && (
+              <>
+                <label htmlFor="auth-pass2">Confirmar palavra-passe</label>
+                <input
+                  id="auth-pass2"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="Repete a palavra-passe"
+                  value={authConfirm}
+                  onChange={(e) => setAuthConfirm(e.target.value)}
+                  disabled={authBusy}
+                />
+              </>
+            )}
+
+            {authErr && (
+              <p style={{ color: 'var(--coral)', fontSize: 13, marginTop: 12 }}>{authErr}</p>
+            )}
+            {authInfo && (
+              <p style={{ color: 'var(--lime)', fontSize: 13, marginTop: 12 }}>{authInfo}</p>
+            )}
+
+            <button
+              type="submit"
+              className="cta alt"
+              style={{ marginTop: 16, opacity: authBusy ? 0.6 : 1 }}
+              disabled={authBusy}
+            >
+              {authBusy
+                ? 'A processar…'
+                : authMode === 'login'
+                ? 'Entrar'
+                : 'Criar conta'}
+            </button>
+          </form>
+
+          {!authConfigured && (
+            <div className="card" style={{ marginTop: 12, borderColor: 'var(--coral)' }}>
+              <b style={{ display: 'block', marginBottom: 4 }}>Supabase ainda não configurado</b>
+              <small className="mu" style={{ display: 'block', marginBottom: 10 }}>
+                Adiciona EXPO_PUBLIC_SUPABASE_URL e EXPO_PUBLIC_SUPABASE_ANON_KEY ao ficheiro .env para ativar login e sincronização na cloud.
+              </small>
+              <button
+                type="button"
+                className="cta outline"
+                style={{ marginTop: 0 }}
+                onClick={() => setAuthStatus('local')}
+              >
+                Continuar em modo local por agora
+              </button>
+            </div>
+          )}
+        </main>
+      ) : !onboarded && !obRole ? (
         <main>
           <div style={{ textAlign: 'center' }}>
             <img src={LOGO_FULL} alt="FitPlan" style={{ width: 200, height: 'auto', borderRadius: 24 }} />
@@ -3225,6 +4829,8 @@ export default function FitPlanMobile({
             )}
           </div>
         </main>
+      ) : watchMode ? (
+        <main ref={mainRef}>{renderSmartwatch()}</main>
       ) : player ? (
         <main ref={mainRef}>{renderPlayer()}</main>
       ) : summary ? (

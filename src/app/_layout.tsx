@@ -1,18 +1,54 @@
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { ActivityIndicator, useColorScheme, View } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { AuthProvider, useAuth } from '@/context/auth-context';
 
 SplashScreen.preventAutoHideAsync();
+
+function RootNavigator() {
+  const { user, loading, localMode } = useAuth();
+  const canAccessApp = Boolean(user) || localMode;
+
+  if (loading) {
+    return (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: '#0A1128',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <ActivityIndicator size="large" color="#C6F432" />
+      </View>
+    );
+  }
+
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      {/* Rota pública: acessível apenas quando NÃO autenticado */}
+      <Stack.Protected guard={!canAccessApp}>
+        <Stack.Screen name="login" />
+      </Stack.Protected>
+
+      {/* Rotas protegidas: acessíveis apenas quando autenticado (ou modo local sem .env) */}
+      <Stack.Protected guard={canAccessApp}>
+        <Stack.Screen name="index" />
+      </Stack.Protected>
+    </Stack>
+  );
+}
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
   return (
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      {/* O FitPlan tem a sua própria barra inferior, por isso usamos um Stack sem cabeçalho */}
-      <Stack screenOptions={{ headerShown: false }} />
+      <AuthProvider>
+        <AnimatedSplashOverlay />
+        <RootNavigator />
+      </AuthProvider>
     </ThemeProvider>
   );
 }
