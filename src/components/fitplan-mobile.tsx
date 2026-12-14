@@ -694,6 +694,12 @@ export default function FitPlanMobile({
 
   // ── MODO TREINO (ecrã "Exercício N" do design) ──
   const [player, setPlayer] = useState<any>(null);
+  const [pausedPlayer, setPausedPlayer] = useState<any>(() => {
+    try { return JSON.parse(storage.getItem('ft_paused_player') || 'null'); } catch { return null; }
+  });
+  const [exLoads, setExLoads] = useState<Record<string, { load: number; reps: number }>>(() => {
+    try { return JSON.parse(storage.getItem('ft_loads') || '{}'); } catch { return {}; }
+  });
   const [summary, setSummary] = useState<any>(null);
   const [confirmEnd, setConfirmEnd] = useState<boolean>(false);
 
@@ -827,10 +833,13 @@ export default function FitPlanMobile({
       storage.setItem('ft_coach', JSON.stringify(coachProfile));
       storage.setItem('ft_roster', JSON.stringify(roster));
       storage.setItem('ft_team', JSON.stringify(team));
+      storage.setItem('ft_loads', JSON.stringify(exLoads));
+      if (pausedPlayer) storage.setItem('ft_paused_player', JSON.stringify(pausedPlayer));
+      else storage.removeItem('ft_paused_player');
       if (avatarUrl) storage.setItem('ft_avatar', avatarUrl);
       else storage.removeItem('ft_avatar');
     } catch {}
-  }, [avatarUrl, role, coachProfile, roster, team, reminder, reminderTime, watchSync, name, sport, lvl, eq, done, chat, runHistory, onboarded, sports, improve, age, weight, height, goal, days, sessMin, limits]);
+  }, [avatarUrl, exLoads, pausedPlayer, role, coachProfile, roster, team, reminder, reminderTime, watchSync, name, sport, lvl, eq, done, chat, runHistory, onboarded, sports, improve, age, weight, height, goal, days, sessMin, limits]);
 
   const watchRestActive = Boolean(watchMode && watchSession?.screen === 'rest' && watchSession.rest > 0);
   // Temporizador de descanso do Modo Smartwatch
@@ -1012,42 +1021,121 @@ export default function FitPlanMobile({
     }
   };
 
-  // ── MODO TREINO: séries, carga, repetições e descanso ──
-  const parseEx = (detail: string) => {
+  // ── MODO TREINO: séries, carga (com memória), peso corporal, pausa/retoma e descanso ──
+  const isRoutineSection = (secName: string) => /nutri|suplement|recupera/i.test(secName || '');
+  const isBodyweightEx = (exName: string, detail: string) =>
+    /prancha|wall sit|salto|pogo|bound|sprint|trote|corrida|drills|condu|passe|drible|lança|manchete|toque|serviço|aproxima|nordic|along|mobilidade|rolo|banho|crio|arrefecimento|aquecimento/i.test(
+      `${exName} ${detail}`
+    );
+
+  // Secções específicas para cada dia da semana (Segunda ≠ Terça ≠ Quarta ≠ Quinta descanso ≠ Sexta)
+  const sectionsForDay = (dayIdx: number) => {
+    const routine = D.filter((s) => isRoutineSection(s.n));
+    const workouts = D.filter((s) => !isRoutineSection(s.n));
+    if (dayIdx === 3) {
+      // Quinta-feira: recuperação ativa + rotina
+      return routine.length ? routine : D;
+    }
+    if (dayIdx === 1) {
+      // Terça-feira: treino técnico + rotina
+      const tech = workouts.filter((s) => /técnic|cadência/i.test(s.n));
+      return [...(tech.length ? tech : workouts.slice(0, 1)), ...routine];
+    }
+    if (dayIdx === 2) {
+      // Quarta-feira: salto/pliometria ou força inferior + rotina
+      const mid = workouts.filter((s) => /salto|pliometria|muscula|fortalecimento|tiros|corrida/i.test(s.n));
+      return [...(mid.length ? mid : workouts), ...routine];
+    }
+    return D;
+  };
+
+  const dayItemKey = (dayIdx: number, secName: string, idx: number) =>
+    dayIdx === 0 ? `${secName}-${idx}` : `d${dayIdx}-${secName}-${idx}`;
+
+  const parseEx = (exName: string, detail: string) => {
     const m = /^(\d+)\s*(?:séries\s*)?×/i.exec(detail || '');
     const r = /×\s*(\d+)/.exec(detail || '');
-    return { sets: m ? Number(m[1]) : 1, reps: r ? Number(r[1]) : 10 };
+    const sets = m ? Number(m[1]) : 1;
+    const saved = exLoads[exName];
+    const reps = saved ? saved.reps : r ? Number(r[1]) : 10;
+    const defaultLoad = isBodyweightEx(exName, detail) ? 0 : 20;
+    const load = saved ? saved.load : defaultLoad;
+    return { sets, reps, load };
   };
   const fmtMS = (s: number) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
-  const startPlayer = (s = 0) => {
-    const secIdx = s < D.length ? s : 0;
-    const ex = parseEx(D[secIdx].it[0][1]);
-    setPlayer({ sec: secIdx, idx: 0, set: 1, sets: ex.sets, reps: ex.reps, load: 20, resting: false, rest: 0, restTotal: 60, doneSets: 0, kg: 0, elapsed: 0 });
+  const startPlayer = (s = 0, dayIdx = day ?? 0) => {
+    const daySecs = sectionsForDay(dayIdx);
+    const chosen = daySecs[s] || daySecs[0] || D[0];
+    const dIdx = Math.max(0, D.findIndex((x) => x.n === chosen.n));
+    const first = D[dIdx].it[0];
+    const ex = parseEx(first[0], first[1]);
+    setPlayer({
+      sec: dIdx,
+      dayIdx,
+      idx: 0,
+      set: 1,
+      sets: ex.sets,
+      reps: ex.reps,
+      load: ex.load,
+      resting: false,
+      rest: 0,
+      restTotal: 60,
+      doneSets: 0,
+      kg: 0,
+      elapsed: 0,
+    });
+    setPausedPlayer(null);
     setConfirmEnd(false);
     setSummary(null);
+  };
+
+  const pauseWorkout = (p: any) => {
+    setPausedPlayer({ ...p, resting: false, rest: 0 });
+    setPlayer(null);
+    setConfirmEnd(false);
+    showToast('Treino em pausa · podes retomar quando quiseres');
   };
 
   const finishWorkout = (p: any) => {
     setSummary({ elapsed: p.elapsed, sets: p.doneSets, kg: Math.round(p.kg), sec: p.sec });
     setPlayer(null);
+    setPausedPlayer(null);
     setConfirmEnd(false);
   };
 
   const completeSet = () => {
     if (!player) return;
     const secObj = D[player.sec] || D[0];
+    const curEx = secObj.it[player.idx];
+    if (curEx) {
+      setExLoads((prev) => ({ ...prev, [curEx[0]]: { load: player.load, reps: player.reps } }));
+    }
     const doneSets = player.doneSets + 1;
     const kg = player.kg + player.load * player.reps;
     if (player.set < player.sets) {
       setPlayer({ ...player, set: player.set + 1, doneSets, kg, resting: true, rest: 60, restTotal: 60 });
       return;
     }
-    setDone((d) => ({ ...d, [`${secObj.n}-${player.idx}`]: true }));
+    const dIdx = typeof player.dayIdx === 'number' ? player.dayIdx : 0;
+    setDone((d) => ({ ...d, [dayItemKey(dIdx, secObj.n, player.idx)]: true }));
     const next = player.idx + 1;
     if (next < secObj.it.length) {
-      const ex = parseEx(secObj.it[next][1]);
-      setPlayer({ ...player, idx: next, set: 1, sets: ex.sets, reps: ex.reps, doneSets, kg, resting: true, rest: 90, restTotal: 90 });
+      const nextEx = secObj.it[next];
+      const ex = parseEx(nextEx[0], nextEx[1]);
+      setPlayer({
+        ...player,
+        idx: next,
+        set: 1,
+        sets: ex.sets,
+        reps: ex.reps,
+        load: ex.load,
+        doneSets,
+        kg,
+        resting: true,
+        rest: 90,
+        restTotal: 90,
+      });
     } else {
       finishWorkout({ ...player, doneSets, kg });
       showToast('Treino concluído. Bom trabalho! 🏆');
@@ -1062,6 +1150,9 @@ export default function FitPlanMobile({
       setPlayer((p: any) => {
         if (!p) return p;
         const rest = p.resting ? Math.max(0, p.rest - 1) : 0;
+        if (p.resting && p.rest === 1 && typeof navigator !== 'undefined' && navigator.vibrate) {
+          try { navigator.vibrate(180); } catch {}
+        }
         return { ...p, elapsed: p.elapsed + 1, rest, resting: p.resting && rest > 0 };
       });
     }, 1000);
@@ -2236,6 +2327,28 @@ export default function FitPlanMobile({
           ))}
         </div>
 
+        {pausedPlayer && (
+          <div className="card" style={{ borderColor: 'var(--lime)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div>
+              <b style={{ display: 'block', fontSize: 13.5 }}>Treino em pausa</b>
+              <small className="mu">
+                {(D[pausedPlayer.sec]?.n || 'Treino')} · Exercício {pausedPlayer.idx + 1} · {fmtMS(pausedPlayer.elapsed)}
+              </small>
+            </div>
+            <button
+              type="button"
+              className="cta alt"
+              style={{ marginTop: 0, width: 'auto', height: 36, padding: '0 14px', fontSize: 12.5 }}
+              onClick={() => {
+                setPlayer(pausedPlayer);
+                setPausedPlayer(null);
+              }}
+            >
+              Retomar
+            </button>
+          </div>
+        )}
+
         {/* HERO CARD ESTILO STRAVA PARA CORREDORES */}
         {isRunning ? (
           <div className="hero" style={{ background: 'linear-gradient(135deg, #FC5200 0%, #FF6B5B 100%)', color: '#fff' }}>
@@ -2352,11 +2465,20 @@ export default function FitPlanMobile({
 
   // ── VISTA DETALHE DO DIA ──
   const renderDet = () => {
-    const activeSec = sec < D.length ? sec : 0;
-    const d = DAYS[day ?? 0];
-    const s = D[activeSec];
-    const t = tot();
-    const p = Math.round((100 * t) / ALL);
+    const dayIdx = day ?? 0;
+    const daySecs = sectionsForDay(dayIdx);
+    const activeSec = sec < daySecs.length ? sec : 0;
+    const d = DAYS[dayIdx];
+    const s = daySecs[activeSec];
+    const dayTotalItems = daySecs.reduce((acc, item) => acc + item.it.length, 0);
+    const dayDoneItems = daySecs.reduce(
+      (acc, item) =>
+        acc + item.it.filter((_, idx) => Boolean(done[dayItemKey(dayIdx, item.n, idx)])).length,
+      0
+    );
+    const secDoneItems = s.it.filter((_, idx) => Boolean(done[dayItemKey(dayIdx, s.n, idx)])).length;
+    const p = dayTotalItems ? Math.round((100 * dayDoneItems) / dayTotalItems) : 0;
+    const routineSec = isRoutineSection(s.n);
 
     return (
       <>
@@ -2366,23 +2488,17 @@ export default function FitPlanMobile({
           </button>
           <div className="top" style={{ marginTop: 10 }}>
             <div>
-              <small>Semana {week} · {isRunning ? sport : 'Fase 1'}</small>
+              <small>Semana {week} · {d[2]}</small>
               <h1>{d[1]}</h1>
             </div>
             <span className="pill">
-              {t}/{ALL}
+              {dayDoneItems}/{dayTotalItems}
             </span>
           </div>
           {renderProgressBar(p, isRunning ? 'var(--strava)' : 'var(--lime)', 'margin-top:12px')}
         </div>
 
-        {day !== 0 && (
-          <p className="mu" style={{ marginTop: 12 }}>
-            Pré-visualização: este dia usa os exercícios de exemplo de segunda-feira.
-          </p>
-        )}
-
-        <details className="card sched" open style={{ marginTop: 14, backgroundImage: `url(${IMG_ATHLETE})` }}>
+        <details className="card sched" style={{ marginTop: 14, backgroundImage: `url(${IMG_ATHLETE})` }}>
           <summary>Horário sugerido</summary>
           {SCH.map((x, i) => (
             <div key={i} className="tl">
@@ -2393,7 +2509,7 @@ export default function FitPlanMobile({
         </details>
 
         <div className="cats">
-          {D.map((x, i) => (
+          {daySecs.map((x, i) => (
             <button key={x.n} className={i === activeSec ? 'on' : ''} onClick={() => setSec(i)}>
               {x.n}
             </button>
@@ -2402,13 +2518,14 @@ export default function FitPlanMobile({
 
         <div className="sec-title">
           <h2>{s.n}</h2>
-          <small>{cnt(activeSec)}/{s.it.length}</small>
+          <small>{secDoneItems}/{s.it.length}</small>
         </div>
 
         <div style={{ marginTop: 10 }}>
           {s.it.map((x, j) => {
-            const k = `${s.n}-${j}`;
+            const k = dayItemKey(dayIdx, s.n, j);
             const isChecked = !!done[k];
+            const saved = exLoads[x[0]];
             return (
               <button
                 key={j}
@@ -2423,16 +2540,22 @@ export default function FitPlanMobile({
                   <b>{x[0]}</b>
                   <span>{x[1]}</span>
                   <span className="tags">
-                    <i>{x[2] || `${s.g} +0.8`}</i>
+                    <i>{saved ? (saved.load > 0 ? `Última: ${saved.load} kg × ${saved.reps}` : `Última: Peso corporal × ${saved.reps}`) : (x[2] || `${s.g} +0.8`)}</i>
                     {x[3] ? <i className="c">Protege o tendão</i> : null}
                   </span>
                 </span>
               </button>
             );
           })}
-          <button className="cta coral-cta" onClick={() => startPlayer(activeSec)}>
-            Iniciar Treino
-          </button>
+          {!routineSec ? (
+            <button className="cta coral-cta" onClick={() => startPlayer(activeSec, dayIdx)}>
+              {pausedPlayer && pausedPlayer.dayIdx === dayIdx ? 'Iniciar novo treino' : 'Iniciar Treino'}
+            </button>
+          ) : (
+            <p className="mu" style={{ marginTop: 12, textAlign: 'center' }}>
+              Toca nos itens acima para marcares a tua rotina de {s.n.toLowerCase()}.
+            </p>
+          )}
         </div>
       </>
     );
@@ -3646,8 +3769,14 @@ export default function FitPlanMobile({
     const upcoming = list.slice(p.idx + 1);
     const circ = 2 * Math.PI * 34;
     const frac = p.resting ? p.rest / p.restTotal : 0;
-    const dayName = DAYS[0][1];
-    const upd = (patch: any) => setPlayer({ ...p, ...patch });
+    const dayName = DAYS[typeof p.dayIdx === 'number' ? p.dayIdx : 0]?.[1] || DAYS[0][1];
+    const upd = (patch: any) => {
+      const nextP = { ...p, ...patch };
+      setPlayer(nextP);
+      if (ex && (patch.load !== undefined || patch.reps !== undefined)) {
+        setExLoads((prev) => ({ ...prev, [ex[0]]: { load: nextP.load, reps: nextP.reps } }));
+      }
+    };
     return (
       <>
         <div className="pl-top">
@@ -3684,11 +3813,11 @@ export default function FitPlanMobile({
           </div>
           <div className="steppers">
             <div className="step">
-              <small>Carga</small>
+              <small>{p.load === 0 ? 'Peso corporal' : 'Carga'}</small>
               <div className="ctl">
-                <button onClick={() => upd({ load: Math.max(0, p.load - 1) })} aria-label="Menos carga">−</button>
-                <span className="v">{p.load}<em>kg</em></span>
-                <button onClick={() => upd({ load: p.load + 1 })} aria-label="Mais carga">+</button>
+                <button onClick={() => upd({ load: Math.max(0, p.load - 2) })} aria-label="Menos carga">−</button>
+                <span className="v">{p.load === 0 ? 'BW' : p.load}{p.load > 0 && <em>kg</em>}</span>
+                <button onClick={() => upd({ load: p.load + 2 })} aria-label="Mais carga">+</button>
               </div>
             </div>
             <div className="step">
@@ -4886,15 +5015,16 @@ export default function FitPlanMobile({
       </>
       )}
 
-      {/* Confirmação: Terminar treino? */}
+      {/* Confirmação: Pausar ou Terminar treino? */}
       {confirmEnd && player && (
-        <div className="modal-bg" role="dialog" aria-modal="true" aria-label="Terminar treino?">
+        <div className="modal-bg" role="dialog" aria-modal="true" aria-label="Sair do treino?">
           <div className="modal">
-            <h2 style={{ margin: 0 }}>Terminar treino?</h2>
-            <small>O progresso fica guardado e podes retomar mais tarde.</small>
-            <div className="modal-btns">
-              <button onClick={() => setConfirmEnd(false)}>Cancelar</button>
-              <button className="ok" onClick={() => finishWorkout(player)}>Terminar</button>
+            <h2 style={{ margin: 0 }}>Sair do treino?</h2>
+            <small>Podes pausar para retomar exatamente onde paraste, ou terminar agora e guardar o resumo.</small>
+            <div className="modal-btns" style={{ flexDirection: 'column', gap: 8 }}>
+              <button className="ok" onClick={() => pauseWorkout(player)}>Pausar e retomar depois</button>
+              <button onClick={() => finishWorkout(player)}>Terminar treino agora</button>
+              <button onClick={() => setConfirmEnd(false)}>Continuar a treinar</button>
             </div>
           </div>
         </div>
