@@ -4,6 +4,18 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { LOGO_FULL } from '../constants/logo';
 import { IMG_BASKET, IMG_GYM, IMG_ATHLETE } from '../constants/images';
+import {
+  cancelProSubscription,
+  COACH_PLANS,
+  DEFAULT_SUBSCRIPTION,
+  FITPLAN_PLANS,
+  FREE_COACH_MAX_ATHLETES,
+  FREE_DAILY_AI_LIMIT,
+  isProActive,
+  startProSubscription,
+  type BillingPlan,
+  type SubscriptionState,
+} from '../lib/subscription';
 import type { CoachRequestPayload, CoachResponsePayload } from '../types/coach-ai';
 import type {
   AuthActionResult,
@@ -241,6 +253,75 @@ const FOOTBALL_VALS = [66, 64, 67, 65, 68];
 const VOLLEYBALL_AX = ['Salto', 'Serviço', 'Receção', 'Bloco', 'Agilidade'];
 const VOLLEYBALL_VALS = [67, 64, 66, 65, 65];
 
+const GYM_AX = ['Força', 'Hipertrofia', 'Core', 'Resistência', 'Mobilidade'];
+const GYM_VALS = [66, 65, 64, 63, 65];
+
+// Plano completo dedicado para GINÁSIO / PERSONAL TRAINER
+const GYM_D = [
+  {
+    n: 'Musculação Superior',
+    c: 'var(--coral)',
+    g: 'Hipertrofia',
+    it: [
+      ['Supino com halteres em banco plano', '4 × 8–10 · controlo excêntrico 2s'],
+      ['Remada com barra ou halteres', '4 × 10 · retração escapular completa'],
+      ['Desenvolvimento militar sentado', '3 × 10 · core contraído sem arquear lombar'],
+      ['Puxada na polia alta (lat pulldown)', '3 × 10–12 · cotovelos na direção das costelas'],
+      ['Bíceps alternado + tríceps na polia', '3 × 12 · super-série controlada'],
+    ],
+  },
+  {
+    n: 'Musculação Inferior & Core',
+    c: 'var(--lime)',
+    g: 'Força',
+    it: [
+      ['Agachamento livre ou goblet', '4 × 8 · profundidade controlada e joelhos alinhados'],
+      ['Peso morto romeno com halteres', '4 × 10 · foco em isquiotibiais e glúteos', 0, 1],
+      ['Prensa de pernas ou afundo búlgaro', '3 × 10 por perna · estabilidade de anca'],
+      ['Prancha abdominal + dead bug', '3 × 40 s · respiração controlada e lombar neutra'],
+    ],
+  },
+  {
+    n: 'Cardio & Condicionamento',
+    c: 'var(--ice)',
+    g: 'Resistência',
+    it: [
+      ['Passadeira inclinada ou elíptica (Zona 2)', '20 min · ritmo constante, respiração nasal'],
+      ['Remo ergómetro ou bike (intervalos)', '6 × 1 min forte / 1 min leve · capacidade metabólica'],
+    ],
+  },
+  {
+    n: 'Recuperação',
+    c: 'var(--lime)',
+    g: 'Mobilidade',
+    it: [
+      ['Mobilidade torácica, anca e ombros', '10 min · amplitude articular pós-treino'],
+      ['Libertação miofascial com rolo', '8 min · quadríceps, dorsais e glúteos'],
+    ],
+  },
+  {
+    n: 'Nutrição',
+    c: 'var(--coral)',
+    g: 'Hipertrofia',
+    it: [
+      ['Pequeno-almoço proteico', 'Ovos ou aveia com proteína e fruta'],
+      ['Pré-treino (60–90 min antes)', 'Hidratos complexos + proteína magra'],
+      ['Pós-treino', 'Proteína de absorção rápida (25–30 g) + hidratos'],
+      ['Jantar reparador', 'Peixe/carne magra, legumes e fonte de hidratos conforme objetivo'],
+    ],
+  },
+  {
+    n: 'Suplementos',
+    c: 'var(--ice)',
+    g: 'Força',
+    it: [
+      ['Creatina monohidratada (5 g)', 'Diário · força, volume muscular e recuperação', 0, 1],
+      ['Proteína Whey ou Vegetal (25–30 g)', 'Para atingir a meta diária de proteína'],
+      ['Vitamina D3 + Magnésio', 'Suporte imunitário, sono e função muscular'],
+    ],
+  },
+];
+
 // Plano completo dedicado para FUTEBOL
 const FOOTBALL_D = [
   {
@@ -377,6 +458,7 @@ const sportPlanFor = (sp: string) => {
   if (sp === 'Corrida') return RUNNING_D;
   if (sp === 'Futebol') return FOOTBALL_D;
   if (sp === 'Voleibol') return VOLLEYBALL_D;
+  if (sp === 'Ginásio / PT') return GYM_D;
   return BASKETBALL_D;
 };
 
@@ -384,6 +466,7 @@ const sportRadarFor = (sp: string) => {
   if (sp === 'Corrida') return { ax: RUNNING_AX, vals: RUNNING_VALS };
   if (sp === 'Futebol') return { ax: FOOTBALL_AX, vals: FOOTBALL_VALS };
   if (sp === 'Voleibol') return { ax: VOLLEYBALL_AX, vals: VOLLEYBALL_VALS };
+  if (sp === 'Ginásio / PT') return { ax: GYM_AX, vals: GYM_VALS };
   return { ax: BASKETBALL_AX, vals: BASKETBALL_VALS };
 };
 
@@ -408,12 +491,13 @@ const LV = [
 const EQ = ['Elásticos e peso corporal', 'Halteres e banco', 'Equipamento completo'];
 
 // Recolha de dados (onboarding)
-const SPORTS = ['Corrida', 'Basquetebol', 'Futebol', 'Voleibol'];
+const SPORTS = ['Corrida', 'Basquetebol', 'Futebol', 'Voleibol', 'Ginásio / PT'];
 const IMPROVE: Record<string, string[]> = {
   Corrida: ['Ritmo / velocidade', 'Resistência', 'Cadência', 'Ganho de força', 'Recuperação', 'Prevenir lesões'],
   Basquetebol: ['Drible', 'Lançamento', 'Melhoria de salto', 'Ganho de força', 'Resistência', 'Defesa'],
   Futebol: ['Velocidade', 'Remate', 'Passe', 'Melhoria de salto', 'Ganho de força', 'Resistência', 'Agilidade'],
   Voleibol: ['Melhoria de salto', 'Serviço', 'Receção', 'Bloco', 'Ganho de força', 'Agilidade'],
+  'Ginásio / PT': ['Hipertrofia', 'Ganho de força', 'Definição', 'Core e postura', 'Mobilidade', 'Resistência'],
 };
 const GOALS = ['Melhorar o desempenho', 'Ganhar força', 'Melhorar o salto', 'Perder peso', 'Ganhar massa muscular', 'Mais resistência'];
 const LIMITS = ['Joelho', 'Costas', 'Tornozelo', 'Ombro', 'Tendões', 'Nenhuma'];
@@ -467,13 +551,135 @@ const pt = (i: number, r: number): [number, number] => {
   return [+(120 + r * Math.cos(a)).toFixed(1), +(105 + r * Math.sin(a)).toFixed(1)];
 };
 
-// Traçado realista do circuito GPS da corrida (320x180)
+// Traçado de demonstração do circuito GPS da corrida (320x180)
 const ROUTE_PTS: [number, number][] = [
   [45, 145], [58, 125], [78, 105], [105, 90], [135, 82],
   [168, 76], [200, 68], [235, 58], [265, 52], [282, 65],
   [272, 92], [255, 115], [232, 134], [200, 146], [165, 150],
   [130, 146], [95, 148], [65, 152], [45, 145],
 ];
+
+// Projeta coordenadas GPS reais (latitude/longitude) para o mapa SVG (320x180) preservando proporções
+function projectGpsPoints(
+  pts: { latitude: number; longitude: number }[],
+  width = 320,
+  height = 180,
+  pad = 26
+): [number, number][] {
+  if (pts.length === 0) return [];
+  if (pts.length === 1) return [[width / 2, height / 2]];
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  for (const p of pts) {
+    if (p.latitude < minLat) minLat = p.latitude;
+    if (p.latitude > maxLat) maxLat = p.latitude;
+    if (p.longitude < minLng) minLng = p.longitude;
+    if (p.longitude > maxLng) maxLng = p.longitude;
+  }
+  const latSpan = Math.max(maxLat - minLat, 0.00025);
+  const lngSpan = Math.max(maxLng - minLng, 0.00025);
+  const usableW = width - pad * 2;
+  const usableH = height - pad * 2;
+  const scale = Math.min(usableW / lngSpan, usableH / latSpan);
+  const offsetX = (width - lngSpan * scale) / 2;
+  const offsetY = (height - latSpan * scale) / 2;
+
+  return pts.map((p) => [
+    +(offsetX + (p.longitude - minLng) * scale).toFixed(1),
+    +(height - offsetY - (p.latitude - minLat) * scale).toFixed(1),
+  ]);
+}
+
+// Nutrição personalizada por objetivo do atleta
+function nutritionItemsForGoal(goal: string, isRunning: boolean): any[] {
+  if (goal === 'Perder peso') {
+    return [
+      ['Pequeno-almoço rico em proteína', 'Omelete (3 claras + 1 ovo), espinafres e fruta baixa em calorias · saciedade'],
+      ['Pré-treino moderado (60 min antes)', 'Iogurte magro ou 1 banana pequena · energia sem excesso calórico'],
+      ['Almoço equilibrado em défice', 'Peito de frango/peixe grelhado (180 g), salada grande e 100 g de arroz/batata'],
+      ['Jantar leve reparador', 'Sopa de legumes + pescada ou tofu com brócolos · foco em proteína magra'],
+    ];
+  }
+  if (goal === 'Ganhar massa muscular' || goal === 'Ganhar força') {
+    return [
+      ['Pequeno-almoço anabólico', 'Aveia (80 g), leite ou bebida proteica, banana e manteiga de amendoim'],
+      ['Pré-treino de potência (90 min antes)', 'Arroz basmati, frango ou atum e azeite virgem · reserva de glicogénio'],
+      ['Pós-treino (até 45 min)', 'Batido de proteína (30 g) + fruta ou pão integral com fiambre de peru'],
+      ['Jantar + ceia proteica', 'Salmão ou carne magra com batata-doce + queijo fresco magro antes de dormir'],
+    ];
+  }
+  if (goal === 'Mais resistência' || isRunning) {
+    return [
+      ['Pré-corrida: Hidratos de rápida absorção', 'Banana com mel ou torrada com compota (60 min antes)'],
+      ['Hidratação com sais minerais', '500 ml de água com eletrólitos antes e durante sessões > 40 min'],
+      ['Pós-treino: Reposição de glicogénio', 'Iogurte grego com aveia e frutos vermelhos ou batido proteico'],
+      ['Jantar rico em magnésio e ómega-3', 'Salmão, batata-doce e vegetais verdes para recuperação muscular'],
+    ];
+  }
+  return [
+    ['Pequeno-almoço de alta energia', 'Ovos mexidos, pão integral, abacate e chá verde ou café'],
+    ['Pré-treino (60–90 min antes)', 'Iogurte grego com banana, mel e punhado de nozes'],
+    ['Hidratação contínua', '2,5 a 3 L de água ao longo do dia (+ eletrólitos em treinos intensos)'],
+    ['Jantar reparador', 'Proteína magra (frango/peixe), hidratos complexos e legumes variados'],
+  ];
+}
+
+// Adapta exercícios de acordo com as lesões/limitações reais selecionadas pelo atleta
+function adaptSectionForLimits(section: any, activeLimits: string[], goal: string, isRunning: boolean) {
+  if (/nutri/i.test(section.n)) {
+    return { ...section, it: nutritionItemsForGoal(goal, isRunning) };
+  }
+  if (activeLimits.length === 0) return section;
+
+  const hasKnee = activeLimits.includes('Joelho') || activeLimits.includes('Tendões');
+  const hasShoulder = activeLimits.includes('Ombro');
+  const hasBack = activeLimits.includes('Costas');
+  const hasAnkle = activeLimits.includes('Tornozelo');
+
+  const adapted = section.it.map((item: any) => {
+    const title = String(item[0] || '');
+    const detail = String(item[1] || '');
+    const lower = `${title} ${detail}`.toLowerCase();
+
+    if (hasKnee && /salto|box jump|pogo|bound|agachamento/i.test(lower)) {
+      return [
+        'Wall sit isométrico protetor',
+        '4 × 45 s · joelho a 60°, alívio e fortalecimento do tendão',
+        'Proteção joelho',
+        1,
+      ];
+    }
+    if (hasShoulder && /supino|desenvolvimento|elevações laterais|ombro|remate/i.test(lower)) {
+      return [
+        'Rotação externa + press neutro com elástico',
+        '3 × 15 · estabilidade escapular sem dor no ombro',
+        'Proteção ombro',
+        1,
+      ];
+    }
+    if (hasBack && /peso morto|remada curvada|nordic/i.test(lower)) {
+      return [
+        'Bird-dog + prancha anti-rotação (Pallof)',
+        '3 × 35 s · estabilidade lombar sem carga axial',
+        'Proteção lombar',
+        1,
+      ];
+    }
+    if (hasAnkle && /sprint|slalom|salto|pogo/i.test(lower)) {
+      return [
+        'Equilíbrio unipodal e elevação de gémeos controlada',
+        '3 × 12 por pé · estabilidade proprioceptiva do tornozelo',
+        'Proteção tornozelo',
+        1,
+      ];
+    }
+    return item;
+  });
+
+  return { ...section, it: adapted };
+}
 
 // Cálculo de distância Haversine para GPS real
 function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number) {
@@ -539,7 +745,9 @@ export default function FitPlanMobile({
   signIn,
   signUp,
   signOut,
+  deleteAccount,
   openLogin,
+  openLegal,
   loadUserState,
   saveUserState,
   uploadAvatar,
@@ -553,6 +761,8 @@ export default function FitPlanMobile({
   joinTeamByCode,
   fetchTeamSnapshot,
   leaveTeamInCloud,
+  removeTeamMember,
+  syncAthleteTeamProgress,
 }: {
   confirmAction?: (message: string) => Promise<boolean>;
   askCoach?: (payload: CoachRequestPayload) => Promise<CoachResponsePayload>;
@@ -560,7 +770,9 @@ export default function FitPlanMobile({
   signIn?: (email: string, password: string) => Promise<AuthActionResult>;
   signUp?: (email: string, password: string) => Promise<AuthActionResult>;
   signOut?: () => Promise<{ ok: boolean; error?: string }>;
+  deleteAccount?: () => Promise<{ ok: boolean; error?: string }>;
   openLogin?: () => void;
+  openLegal?: () => void;
   loadUserState?: () => Promise<CloudLoadResult>;
   saveUserState?: (state: CloudUserState) => Promise<CloudSaveResult>;
   uploadAvatar?: (dataUrl: string) => Promise<AvatarUploadResult>;
@@ -574,6 +786,8 @@ export default function FitPlanMobile({
   joinTeamByCode?: (code: string, athleteName: string, stats?: { workouts?: number; ovr?: number; streak?: number }) => Promise<TeamActionResult>;
   fetchTeamSnapshot?: (code: string) => Promise<TeamActionResult>;
   leaveTeamInCloud?: (code: string) => Promise<{ ok: boolean }>;
+  removeTeamMember?: (code: string, memberId: string) => Promise<{ ok: boolean }>;
+  syncAthleteTeamProgress?: (code: string, stats: { name: string; workouts: number; ovr: number; streak: number }) => Promise<TeamActionResult>;
   dom?: import('expo/dom').DOMProps;
 }) {
   // Estados de Autenticação & Sincronização Cloud (Supabase)
@@ -605,6 +819,16 @@ export default function FitPlanMobile({
   const [lastActivityOn, setLastActivityOn] = useState<string | null>(null);
   const [cloudTeam, setCloudTeam] = useState<TeamSnapshot | null>(null);
   const [teamNonce, setTeamNonce] = useState<number>(0);
+  // Subscrição FitPlan Pro + contador diário do Coach IA (plano Grátis)
+  const [subscription, setSubscription] = useState<SubscriptionState>(() => {
+    try { return JSON.parse(storage.getItem('ft_sub') || 'null') || DEFAULT_SUBSCRIPTION; } catch { return DEFAULT_SUBSCRIPTION; }
+  });
+  const [paywallOpen, setPaywallOpen] = useState<boolean>(false);
+  const [paywallReason, setPaywallReason] = useState<string>('');
+  const [selectedPlan, setSelectedPlan] = useState<BillingPlan>('annual');
+  const [aiUsage, setAiUsage] = useState<{ date: string; count: number }>(() => {
+    try { return JSON.parse(storage.getItem('ft_ai_usage') || 'null') || { date: '', count: 0 }; } catch { return { date: '', count: 0 }; }
+  });
   // Estados de navegação
   const [tab, setTab] = useState<number>(0);
   const [day, setDay] = useState<number | null>(null);
@@ -783,18 +1007,22 @@ export default function FitPlanMobile({
   const activeImp = sportImp.length ? sportImp : Object.values(improve).flat();
   const wantsStrength =
     role === 'coach' ||
-    activeImp.some((x) => /força/i.test(x)) ||
+    sport === 'Ginásio / PT' ||
+    activeImp.some((x) => /força|hipertrofia/i.test(x)) ||
     goal === 'Ganhar força' ||
     goal === 'Ganhar massa muscular';
   const wantsJump =
     role === 'coach' ||
     activeImp.some((x) => /salto/i.test(x)) ||
     goal === 'Melhorar o salto';
+  const activeLimits = limits.filter((l) => l && l !== 'Nenhuma');
   const D = BASE_D.filter((s) => {
     if (!wantsStrength && (s.n === 'Musculação' || s.n === 'Fortalecimento de pernas')) return false;
     if (!wantsJump && s.n === 'Salto e pliometria') return false;
     return true;
-  });
+  }).map((s) =>
+    role === 'coach' ? s : adaptSectionForLimits(s, activeLimits, goal, isRunning)
+  );
   const ALL = D.reduce((a, s) => a + s.it.length, 0);
   const DAYS = isRunning
     ? RUNNING_DAYS.map((d, i) => (i === 1 && !wantsStrength ? ['3ª', 'Terça-feira', 'Técnica de corrida e core', 3] : d))
@@ -834,12 +1062,14 @@ export default function FitPlanMobile({
       storage.setItem('ft_roster', JSON.stringify(roster));
       storage.setItem('ft_team', JSON.stringify(team));
       storage.setItem('ft_loads', JSON.stringify(exLoads));
+      storage.setItem('ft_sub', JSON.stringify(subscription));
+      storage.setItem('ft_ai_usage', JSON.stringify(aiUsage));
       if (pausedPlayer) storage.setItem('ft_paused_player', JSON.stringify(pausedPlayer));
       else storage.removeItem('ft_paused_player');
       if (avatarUrl) storage.setItem('ft_avatar', avatarUrl);
       else storage.removeItem('ft_avatar');
     } catch {}
-  }, [avatarUrl, exLoads, pausedPlayer, role, coachProfile, roster, team, reminder, reminderTime, watchSync, name, sport, lvl, eq, done, chat, runHistory, onboarded, sports, improve, age, weight, height, goal, days, sessMin, limits]);
+  }, [avatarUrl, exLoads, pausedPlayer, subscription, aiUsage, role, coachProfile, roster, team, reminder, reminderTime, watchSync, name, sport, lvl, eq, done, chat, runHistory, onboarded, sports, improve, age, weight, height, goal, days, sessMin, limits]);
 
   const watchRestActive = Boolean(watchMode && watchSession?.screen === 'rest' && watchSession.rest > 0);
   // Temporizador de descanso do Modo Smartwatch
@@ -874,6 +1104,7 @@ export default function FitPlanMobile({
     if (typeof s.sessMin === 'number') setSessMin(s.sessMin);
     if (Array.isArray(s.limits)) setLimits(s.limits);
     if (s.done && typeof s.done === 'object') setDone(s.done);
+    if (s.exLoads && typeof s.exLoads === 'object') setExLoads(s.exLoads);
     if (Array.isArray(s.chat) && s.chat.length > 0) setChat(s.chat);
     if (Array.isArray(s.runHistory)) setRunHistory(s.runHistory);
     if (typeof s.reminder === 'boolean') setReminder(s.reminder);
@@ -884,6 +1115,7 @@ export default function FitPlanMobile({
     if (typeof s.scorePoints === 'number') setScorePoints(s.scorePoints);
     if (typeof s.streakDays === 'number') setStreakDays(s.streakDays);
     if (s.lastActivityOn !== undefined) setLastActivityOn(s.lastActivityOn);
+    if (s.subscription) setSubscription(s.subscription);
   };
 
   // Verifica sessão existente no arranque e carrega dados da cloud
@@ -937,6 +1169,7 @@ export default function FitPlanMobile({
         sessMin,
         limits,
         done,
+        exLoads,
         chat,
         runHistory,
         reminder,
@@ -947,12 +1180,13 @@ export default function FitPlanMobile({
         scorePoints,
         streakDays,
         lastActivityOn,
+        subscription,
       };
       const res = await saveUserState(snapshot);
       setSyncStatus(res.ok ? 'saved' : 'error');
     }, 1200);
     return () => clearTimeout(timer);
-  }, [authStatus, authUser, cloudHydrated, saveUserState, role, coachProfile, roster, team, reminder, watchSync, name, sport, lvl, eq, done, chat, runHistory, onboarded, sports, improve, age, weight, height, goal, days, sessMin, limits, scorePoints, streakDays, lastActivityOn]);
+  }, [authStatus, authUser, cloudHydrated, saveUserState, role, coachProfile, roster, team, reminder, watchSync, name, sport, lvl, eq, done, exLoads, chat, runHistory, onboarded, sports, improve, age, weight, height, goal, days, sessMin, limits, scorePoints, streakDays, lastActivityOn, subscription]);
 
   // Publica a equipa do coach no registo local para os atletas a poderem acompanhar (só leitura)
   useEffect(() => {
@@ -993,6 +1227,37 @@ export default function FitPlanMobile({
       active = false;
     };
   }, [team?.code, authStatus, fetchTeamSnapshot, teamNonce]);
+
+  // Atualiza automaticamente o progresso do atleta no ranking da sua equipa (Coach↔Atleta)
+  useEffect(() => {
+    if (
+      role !== 'atleta' ||
+      !team?.code ||
+      team.code === 'DEMO' ||
+      authStatus !== 'authenticated' ||
+      !cloudHydrated ||
+      !syncAthleteTeamProgress
+    ) {
+      return;
+    }
+    const timer = setTimeout(async () => {
+      const doneCnt = Object.values(done).filter(Boolean).length;
+      const runsCnt = runHistory.filter((r) => r && r.id !== 'sample-1').length;
+      const pts = Math.max(scorePoints, doneCnt * 25 + runsCnt * 50);
+      const st = doneCnt > 0 || runsCnt > 0 ? Math.max(1, streakDays) : streakDays;
+      const ovr = Math.min(99, 65 + Math.min(18, Math.floor(pts / 50)) + Math.min(10, st) + lvl * 2);
+      const res = await syncAthleteTeamProgress(team.code, {
+        name,
+        workouts: doneCnt + runsCnt,
+        ovr,
+        streak: st,
+      });
+      if (res.team) {
+        setCloudTeam(res.team);
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [role, team?.code, authStatus, cloudHydrated, syncAthleteTeamProgress, name, done, runHistory, scorePoints, streakDays, lvl]);
 
   const [toastKey, setToastKey] = useState<number>(0);
   useEffect(() => {
@@ -1323,6 +1588,16 @@ export default function FitPlanMobile({
     const trimmed = q.trim();
     if (!trimmed || chatLoading) return;
 
+    if (!isPro && aiUsedToday >= FREE_DAILY_AI_LIMIT) {
+      openPaywall(
+        `Atingiste o limite de ${FREE_DAILY_AI_LIMIT} perguntas hoje no plano Grátis. Passa para FitPlan Pro para falar com o Coach IA sem limites.`
+      );
+      return;
+    }
+    if (!isPro) {
+      setAiUsage({ date: todayKey, count: aiUsedToday + 1 });
+    }
+
     const history = chat.slice(-10).map(([sender, text]) => ({
       role: (sender === 'u' ? 'user' : 'model') as 'user' | 'model',
       text,
@@ -1536,7 +1811,46 @@ export default function FitPlanMobile({
     return { sets, reps, load };
   };
 
+  const isPro = isProActive(subscription);
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const aiUsedToday = aiUsage.date === todayKey ? aiUsage.count : 0;
+  const aiRemainingToday = Math.max(0, FREE_DAILY_AI_LIMIT - aiUsedToday);
+
+  const openPaywall = (reason = '') => {
+    setPaywallReason(reason);
+    setPaywallOpen(true);
+  };
+
+  const handleActivatePro = async () => {
+    const res = await startProSubscription(selectedPlan, role);
+    if (res.ok && res.subscription) {
+      setSubscription(res.subscription);
+      setPaywallOpen(false);
+      setPaywallReason('');
+      showToast(res.message);
+    }
+  };
+
+  const handleRestorePurchases = () => {
+    if (isPro) {
+      showToast('A tua subscrição FitPlan Pro já está ativa!');
+      setPaywallOpen(false);
+    } else {
+      showToast('Nenhuma compra anterior encontrada nesta conta.');
+    }
+  };
+
+  const handleCancelPro = async () => {
+    const res = await cancelProSubscription();
+    setSubscription(res.subscription);
+    showToast(res.message);
+  };
+
   const openSmartwatch = () => {
+    if (!isPro) {
+      openPaywall('O Modo Smartwatch para ginásio faz parte do FitPlan Pro. Experimenta 7 dias grátis!');
+      return;
+    }
     const sIdx = Math.min(sec, Math.max(0, D.length - 1));
     const firstEx = D[sIdx]?.it?.[0];
     const meta = parseExMeta(firstEx?.[1] || '', 0);
@@ -1919,6 +2233,10 @@ export default function FitPlanMobile({
     setScorePoints(0);
     setStreakDays(0);
     setLastActivityOn(null);
+    setExLoads({});
+    setPausedPlayer(null);
+    setSubscription(DEFAULT_SUBSCRIPTION);
+    setAiUsage({ date: '', count: 0 });
     setRole('atleta');
     setObRole(null);
     setCoStep(0);
@@ -2049,6 +2367,12 @@ export default function FitPlanMobile({
   const addAthlete = () => {
     const nm = newAth.trim();
     if (!nm) return;
+    if (!isPro && roster.length >= FREE_COACH_MAX_ATHLETES) {
+      openPaywall(
+        `No plano Coach Grátis podes gerir até ${FREE_COACH_MAX_ATHLETES} atletas. Passa para FitPlan Coach para atletas ilimitados!`
+      );
+      return;
+    }
     setRoster([...roster, { id: `a${uid()}`, name: nm, ovr: 60, workouts: 0, streak: 0 }]);
     setNewAth('');
     showToast(`${nm} adicionado`);
@@ -2061,6 +2385,9 @@ export default function FitPlanMobile({
     }
     setRoster((r) => r.filter((a) => a.id !== id));
     setExpAth(null);
+    if (coachProfile?.code && removeTeamMember && authStatus === 'authenticated') {
+      await removeTeamMember(coachProfile.code, id);
+    }
   };
 
   // Atleta: entrar numa equipa (Supabase online + fallback local/DEMO)
@@ -2210,6 +2537,31 @@ export default function FitPlanMobile({
     showToast('Sessão terminada');
   };
 
+  const handleDeleteAccount = async () => {
+    const ok = confirmAction
+      ? await confirmAction(
+          'Esta ação é irreversível e apaga permanentemente a tua conta, perfil, treinos e corridas. Queres mesmo eliminar a conta?'
+        )
+      : true;
+    if (!ok) return;
+
+    if (!deleteAccount) {
+      showToast('Eliminação de conta indisponível em modo local');
+      return;
+    }
+    const res = await deleteAccount();
+    if (!res.ok) {
+      showToast(res.error || 'Não foi possível eliminar a conta');
+      return;
+    }
+    wipeAll();
+    setAuthUser(null);
+    setCloudHydrated(false);
+    setSyncStatus('idle');
+    setAuthStatus('unauthenticated');
+    showToast('Conta eliminada permanentemente');
+  };
+
   const handleWipe = async () => {
     if (confirmAction) {
       const ok = await confirmAction('Queres mesmo sair? Os dados e o plano atuais serão apagados e vais criar um plano novo.');
@@ -2230,8 +2582,14 @@ export default function FitPlanMobile({
     </div>
   );
 
+  // Coordenadas do percurso (GPS real quando gravado em modo GPS; circuito demo em simulação)
+  const realProjectedRoute = !isSimulating && runPoints.length >= 2 ? projectGpsPoints(runPoints) : null;
+
   // Interpolação para desenhar o corredor no mapa SVG
   const getRunnerCoordinates = (): [number, number] => {
+    if (realProjectedRoute && realProjectedRoute.length > 0) {
+      return realProjectedRoute[realProjectedRoute.length - 1];
+    }
     if (runDistance <= 0) return ROUTE_PTS[0];
     const totalPts = ROUTE_PTS.length - 1;
     const progress = (runDistance % 5) / 5; // Ciclo de 5km
@@ -2248,6 +2606,9 @@ export default function FitPlanMobile({
 
   // Traçado percorrido até ao momento
   const getTraveledPolyline = () => {
+    if (realProjectedRoute && realProjectedRoute.length >= 2) {
+      return realProjectedRoute.map((p) => p.join(',')).join(' ');
+    }
     if (runDistance <= 0) return `${ROUTE_PTS[0][0]},${ROUTE_PTS[0][1]}`;
     const totalPts = ROUTE_PTS.length - 1;
     const progress = Math.min(1, (runDistance % 5) / 5);
@@ -2293,15 +2654,19 @@ export default function FitPlanMobile({
         {isRunning ? (
           <div className="note" style={{ background: 'rgba(252,82,0,0.1)', borderColor: 'rgba(252,82,0,0.3)', color: '#FFD3CD' }}>
             <Icon name="route" size={18} />
-            <span>Sistema Strava GPS Ativo: podes iniciar a gravação do percurso com cálculo de ritmo e parciais por km.</span>
+            <span>
+              {activeLimits.length > 0
+                ? `GPS ativo · Plano adaptado para proteger ${activeLimits.join(', ').toLowerCase()} e nutrição focada em ${goal.toLowerCase()}.`
+                : `Sistema GPS Ativo · Nutrição ajustada para ${goal.toLowerCase()}.`}
+            </span>
           </div>
         ) : (
           <div className="note">
             <Icon name="warn" size={18} />
             <span>
-              {wantsJump
-                ? 'Plano adaptado para proteger o joelho e as costas: os saltos de alto impacto foram trocados por isometria.'
-                : `Plano focado em ${(improve[sport] || [goal]).join(', ').toLowerCase()} — sem carga extra de ${!wantsStrength && !wantsJump ? 'musculação nem pliometria' : !wantsStrength ? 'musculação' : 'pliometria'}.`}
+              {activeLimits.length > 0
+                ? `Plano adaptado para proteger ${activeLimits.join(', ').toLowerCase()}: exercícios de alto risco foram trocados por alternativas seguras.`
+                : `Plano focado em ${(improve[sport] || [goal]).join(', ').toLowerCase()} · nutrição personalizada para ${goal.toLowerCase()}.`}
             </span>
           </div>
         )}
@@ -2563,8 +2928,9 @@ export default function FitPlanMobile({
 
   // ── VISTA STRAVA GPS RUN TRACKER (SISTEMA DE CORRIDA ESTILO STRAVA) ──
   const renderRunTracker = () => {
+    const activePts = realProjectedRoute || ROUTE_PTS;
     const [rx, ry] = getRunnerCoordinates();
-    const fullPathStr = ROUTE_PTS.map((p) => p.join(',')).join(' ');
+    const fullPathStr = activePts.map((p) => p.join(',')).join(' ');
     const traveledPathStr = getTraveledPolyline();
 
     // Resumo pós-corrida
@@ -2595,8 +2961,8 @@ export default function FitPlanMobile({
                 <path d="M0,40 Q160,20 320,60 L320,180 L0,180 Z" fill="rgba(127,168,255,0.05)" />
                 <polyline points={fullPathStr} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="3" />
                 <polyline points={fullPathStr} fill="none" stroke="var(--strava)" strokeWidth="4" strokeLinecap="round" />
-                <circle cx={ROUTE_PTS[0][0]} cy={ROUTE_PTS[0][1]} r="6" fill="#10B981" stroke="#fff" strokeWidth="2" />
-                <circle cx={ROUTE_PTS[ROUTE_PTS.length - 1][0]} cy={ROUTE_PTS[ROUTE_PTS.length - 1][1]} r="6" fill="var(--strava)" stroke="#fff" strokeWidth="2" />
+                <circle cx={activePts[0][0]} cy={activePts[0][1]} r="6" fill="#10B981" stroke="#fff" strokeWidth="2" />
+                <circle cx={activePts[activePts.length - 1][0]} cy={activePts[activePts.length - 1][1]} r="6" fill="var(--strava)" stroke="#fff" strokeWidth="2" />
               </svg>
             </div>
 
@@ -2707,11 +3073,15 @@ export default function FitPlanMobile({
             )}
 
             {/* Ponto de partida */}
-            <circle cx={ROUTE_PTS[0][0]} cy={ROUTE_PTS[0][1]} r="6" fill="#10B981" stroke="#fff" strokeWidth="2" />
-            <text x={ROUTE_PTS[0][0] - 12} y={ROUTE_PTS[0][1] + 16} fill="var(--mu)" fontSize="9" fontWeight="700">0k</text>
+            <circle cx={activePts[0][0]} cy={activePts[0][1]} r="6" fill="#10B981" stroke="#fff" strokeWidth="2" />
+            <text x={activePts[0][0] - 12} y={activePts[0][1] + 16} fill="var(--mu)" fontSize="9" fontWeight="700">0k</text>
 
-            {/* Marcadores de Km */}
-            {ROUTE_PTS.map((p, idx) => {
+            {/* Marcadores de Km (modo Demo) ou contador de pontos GPS reais */}
+            {realProjectedRoute ? (
+              <text x="12" y="168" fill="var(--lime)" fontSize="9" fontWeight="700">
+                📍 Rota GPS real · {runPoints.length} pontos
+              </text>
+            ) : ROUTE_PTS.map((p, idx) => {
               if (idx > 0 && idx % 3 === 0 && idx < 16) {
                 const kmMark = Math.floor(idx / 3);
                 return (
@@ -3343,6 +3713,44 @@ export default function FitPlanMobile({
         <label>Código da equipa</label>
         <div className="code sm">{coachProfile?.code}</div>
       </div>
+      <div className="card setcard" style={{ borderColor: isPro ? 'var(--lime)' : 'var(--line)' }}>
+        <label style={{ marginTop: 8 }}>Plano de Treinador</label>
+        {isPro ? (
+          <>
+            <p style={{ margin: '2px 0 4px', fontWeight: 700, color: 'var(--lime)' }}>
+              FitPlan Coach · {subscription.plan === 'annual' ? 'Plano Anual' : 'Plano Mensal'}
+            </p>
+            <small className="mu" style={{ display: 'block', marginBottom: 12 }}>
+              Atletas ilimitados, Coach IA ilimitado e sincronização em tempo real com a equipa.
+            </small>
+            <button
+              type="button"
+              className="cta outline"
+              style={{ marginTop: 0 }}
+              onClick={handleCancelPro}
+            >
+              Voltar ao plano Grátis
+            </button>
+          </>
+        ) : (
+          <>
+            <p style={{ margin: '2px 0 4px', fontWeight: 600 }}>
+              Coach Grátis · {roster.length}/{FREE_COACH_MAX_ATHLETES} atletas
+            </p>
+            <small className="mu" style={{ display: 'block', marginBottom: 12 }}>
+              Desbloqueia atletas ilimitados e Coach IA ilimitado para gerir a tua equipa sem restrições.
+            </small>
+            <button
+              type="button"
+              className="cta alt"
+              style={{ marginTop: 0 }}
+              onClick={() => openPaywall('Gere equipas completas com atletas e Coach IA ilimitados.')}
+            >
+              Passar para FitPlan Coach · €19,99/mês
+            </button>
+          </>
+        )}
+      </div>
       <div className="card setcard">
         <label>Conta & Sincronização</label>
         {authUser ? (
@@ -3358,6 +3766,13 @@ export default function FitPlanMobile({
             <button className="danger" style={{ marginTop: 0 }} onClick={handleAccountSignOut}>
               Terminar sessão
             </button>
+            <button
+              className="danger"
+              style={{ marginTop: 8, opacity: 0.85, fontSize: 12.5 }}
+              onClick={handleDeleteAccount}
+            >
+              Eliminar conta permanentemente
+            </button>
           </>
         ) : (
           <>
@@ -3368,6 +3783,16 @@ export default function FitPlanMobile({
           </>
         )}
       </div>
+      {openLegal && (
+        <button
+          type="button"
+          className="cta outline"
+          style={{ marginTop: 12 }}
+          onClick={openLegal}
+        >
+          Privacidade, Termos e Aviso Médico
+        </button>
+      )}
       <button className="danger" onClick={handleWipe}>
         {resetPending ? 'Toca outra vez para reiniciar' : 'Reiniciar dados locais'}
       </button>
@@ -3464,6 +3889,14 @@ export default function FitPlanMobile({
           <h1 style={{ fontSize: 17 }}>Coach com IA</h1>
           <small className="online">Assistente {isRunning ? 'de Corrida' : 'FitPlan'} · online</small>
         </div>
+        <button
+          type="button"
+          className="tagchip"
+          style={{ marginLeft: 'auto', cursor: 'pointer' }}
+          onClick={() => openPaywall('Desbloqueia perguntas ilimitadas ao Coach IA com o FitPlan Pro.')}
+        >
+          {isPro ? 'PRO · Ilimitado' : `${aiRemainingToday}/${FREE_DAILY_AI_LIMIT} hoje · Pro`}
+        </button>
       </div>
 
       <div className="msgs">
@@ -3679,8 +4112,8 @@ export default function FitPlanMobile({
           }}
         >
           <span>
-            <b>Smartwatch</b>
-            <small>{watchSync ? 'Conectado · treino sincronizado com o relógio' : 'Sincronizar treino e séries no relógio'}</small>
+            <b>Modo Smartwatch</b>
+            <small>{watchSync ? 'Ativo · ecrã compacto sincronizado para ginásio' : 'Ecrã compacto de treino estilo relógio'}</small>
           </span>
           <i className={`sw ${watchSync ? 'on' : ''}`} />
         </button>
@@ -3726,6 +4159,43 @@ export default function FitPlanMobile({
         Atualizar plano
       </button>
 
+      <div className="card setcard" style={{ marginTop: 18, borderColor: isPro ? 'var(--lime)' : 'var(--line)' }}>
+        <label style={{ marginTop: 8 }}>Plano & Subscrição</label>
+        {isPro ? (
+          <>
+            <p style={{ margin: '2px 0 4px', fontWeight: 700, color: 'var(--lime)' }}>
+              FitPlan Pro · {subscription.plan === 'annual' ? 'Plano Anual' : 'Plano Mensal'}
+            </p>
+            <small className="mu" style={{ display: 'block', marginBottom: 12 }}>
+              Coach IA ilimitado, Modo Smartwatch e todas as funcionalidades desbloqueadas.
+            </small>
+            <button
+              type="button"
+              className="cta outline"
+              style={{ marginTop: 0 }}
+              onClick={handleCancelPro}
+            >
+              Voltar ao plano Grátis
+            </button>
+          </>
+        ) : (
+          <>
+            <p style={{ margin: '2px 0 4px', fontWeight: 600 }}>FitPlan Grátis</p>
+            <small className="mu" style={{ display: 'block', marginBottom: 12 }}>
+              Desbloqueia Coach IA ilimitado, Modo Smartwatch e sincronização completa com 7 dias grátis.
+            </small>
+            <button
+              type="button"
+              className="cta alt"
+              style={{ marginTop: 0 }}
+              onClick={() => openPaywall('Desbloqueia todo o potencial da FitPlan com 7 dias grátis.')}
+            >
+              Passar para FitPlan Pro · €9,99/mês
+            </button>
+          </>
+        )}
+      </div>
+
       <div className="card setcard" style={{ marginTop: 18 }}>
         <label>Conta & Sincronização Cloud</label>
         {authUser ? (
@@ -3741,6 +4211,13 @@ export default function FitPlanMobile({
             <button className="danger" style={{ marginTop: 0 }} onClick={handleAccountSignOut}>
               Terminar sessão
             </button>
+            <button
+              className="danger"
+              style={{ marginTop: 8, opacity: 0.85, fontSize: 12.5 }}
+              onClick={handleDeleteAccount}
+            >
+              Eliminar conta permanentemente
+            </button>
           </>
         ) : (
           <>
@@ -3753,6 +4230,17 @@ export default function FitPlanMobile({
           </>
         )}
       </div>
+
+      {openLegal && (
+        <button
+          type="button"
+          className="cta outline"
+          style={{ marginTop: 12 }}
+          onClick={openLegal}
+        >
+          Privacidade, Termos e Aviso Médico
+        </button>
+      )}
 
       <button className="danger" onClick={handleWipe}>
         {resetPending ? 'Toca outra vez para reiniciar' : 'Reiniciar plano'}
@@ -4940,6 +5428,18 @@ export default function FitPlanMobile({
               <label htmlFor="ob-code">Código da equipa (opcional)</label>
               <input id="ob-code" value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder="Tens um treinador? Escreve o código" maxLength={10} />
               <p className="mu" style={{ margin: '8px 2px 0' }}>Ao entrares numa equipa vês o progresso do grupo, só em leitura.</p>
+              <p className="mu" style={{ margin: '12px 2px 0', fontSize: 11 }}>
+                Aviso médico: a FitPlan é um apoio ao treino e não substitui acompanhamento médico ou fisioterapêutico.{' '}
+                {openLegal && (
+                  <button
+                    type="button"
+                    style={{ color: 'var(--ice)', textDecoration: 'underline', fontSize: 11 }}
+                    onClick={openLegal}
+                  >
+                    Ler Termos e Privacidade
+                  </button>
+                )}
+              </p>
             </>
           )}
 
@@ -5025,6 +5525,116 @@ export default function FitPlanMobile({
               <button className="ok" onClick={() => pauseWorkout(player)}>Pausar e retomar depois</button>
               <button onClick={() => finishWorkout(player)}>Terminar treino agora</button>
               <button onClick={() => setConfirmEnd(false)}>Continuar a treinar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Paywall FitPlan Pro / FitPlan Coach (Mensal / Anual · 7 dias grátis) */}
+      {paywallOpen && (
+        <div className="modal-bg" role="dialog" aria-modal="true" aria-label={role === 'coach' ? 'FitPlan Coach' : 'FitPlan Pro'}>
+          <div className="modal" style={{ maxWidth: 360, padding: 20 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="tagchip">{role === 'coach' ? 'FITPLAN COACH' : 'FITPLAN PRO'}</span>
+              <button
+                type="button"
+                onClick={() => setPaywallOpen(false)}
+                style={{ color: 'var(--mu)', fontSize: 18, padding: '2px 6px' }}
+                aria-label="Fechar"
+              >
+                ✕
+              </button>
+            </div>
+            <h2 style={{ margin: '10px 0 4px', fontSize: 18 }}>
+              {role === 'coach' ? 'Gere a tua equipa sem limites' : 'Treina sem limites'}
+            </h2>
+            <small className="mu" style={{ display: 'block', marginBottom: 14 }}>
+              {paywallReason || 'Experimenta 7 dias grátis e cancela quando quiseres.'}
+            </small>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14, fontSize: 12.5 }}>
+              {role === 'coach' ? (
+                <>
+                  <div>✓ Atletas ilimitados na equipa (sem limite de 5)</div>
+                  <div>✓ Atribuição de treinos e registo de assiduidade</div>
+                  <div>✓ Ranking combinado em tempo real com os atletas</div>
+                  <div>✓ Coach IA ilimitado para planear sessões</div>
+                </>
+              ) : (
+                <>
+                  <div>✓ Coach IA ilimitado com contexto do teu perfil</div>
+                  <div>✓ Modo Smartwatch completo para ginásio</div>
+                  <div>✓ Múltiplas modalidades e rankings globais</div>
+                  <div>✓ Sincronização completa entre dispositivos</div>
+                </>
+              )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 14 }}>
+              {(['annual', 'monthly'] as BillingPlan[]).map((planKey) => {
+                const catalog = role === 'coach' ? COACH_PLANS : FITPLAN_PLANS;
+                const info = catalog[planKey];
+                const active = selectedPlan === planKey;
+                return (
+                  <button
+                    key={planKey}
+                    type="button"
+                    onClick={() => setSelectedPlan(planKey)}
+                    style={{
+                      textAlign: 'left',
+                      padding: 10,
+                      borderRadius: 14,
+                      border: `1.5px solid ${active ? 'var(--lime)' : 'var(--line)'}`,
+                      background: active ? 'rgba(198,244,50,0.08)' : 'var(--s2)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <b style={{ fontSize: 12.5 }}>{info.label}</b>
+                      {info.badge && (
+                        <span style={{ fontSize: 9.5, color: 'var(--bg)', background: 'var(--lime)', padding: '2px 6px', borderRadius: 99, fontWeight: 700 }}>
+                          {info.badge}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontFamily: 'var(--disp)', fontSize: 16, fontWeight: 800, marginTop: 6 }}>
+                      {info.price}
+                      <span style={{ fontSize: 10.5, color: 'var(--mu)', fontFamily: 'inherit' }}>{info.period}</span>
+                    </div>
+                    <small className="mu" style={{ fontSize: 10 }}>{info.sublabel}</small>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              className="cta alt"
+              style={{ marginTop: 0 }}
+              onClick={handleActivatePro}
+            >
+              Ativar 7 dias grátis
+            </button>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 12 }}>
+              <button
+                type="button"
+                style={{ fontSize: 11.5, color: 'var(--ice)' }}
+                onClick={handleRestorePurchases}
+              >
+                Restaurar compras
+              </button>
+              {openLegal && (
+                <button
+                  type="button"
+                  style={{ fontSize: 11.5, color: 'var(--mu)', textDecoration: 'underline' }}
+                  onClick={() => {
+                    setPaywallOpen(false);
+                    openLegal();
+                  }}
+                >
+                  Termos e Privacidade
+                </button>
+              )}
             </div>
           </div>
         </div>

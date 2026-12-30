@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { router, type Href } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
 import { useAuth } from '@/context/auth-context';
@@ -210,6 +211,13 @@ export default function LoginScreen() {
                 </Text>
               )}
             </Pressable>
+
+            <Pressable style={styles.legalLink} onPress={() => router.push('/legal' as Href)}>
+              <Text style={styles.legalText}>
+                Ao continuar, aceitas os{' '}
+                <Text style={styles.legalUnderline}>Termos, Privacidade e Aviso Médico</Text>.
+              </Text>
+            </Pressable>
           </View>
 
           {!configured && (
@@ -305,6 +313,9 @@ const styles = StyleSheet.create({
   infoText: { color: '#C6F432', fontSize: 13, marginTop: 12 },
   forgotBtn: { alignSelf: 'flex-end', marginTop: 10, paddingVertical: 2 },
   forgotText: { color: '#7FA8FF', fontSize: 12.5, fontWeight: '600' },
+  legalLink: { marginTop: 14, alignItems: 'center' },
+  legalText: { color: '#8D98BD', fontSize: 11.5, textAlign: 'center', lineHeight: 17 },
+  legalUnderline: { color: '#7FA8FF', textDecorationLine: 'underline' },
   cta: {
     backgroundColor: '#C6F432',
     borderRadius: 14,

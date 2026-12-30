@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
 import {
+  deleteOwnAccount,
   getAuthSession,
   isSupabaseConfigured,
   resetPasswordForEmail,
@@ -20,6 +21,7 @@ interface AuthContextValue {
   signUp: (email: string, password: string) => Promise<AuthActionResult>;
   resetPassword: (email: string) => Promise<{ ok: boolean; error?: string }>;
   signOut: () => Promise<{ ok: boolean; error?: string }>;
+  deleteAccount: () => Promise<{ ok: boolean; error?: string }>;
   enterLocalMode: () => void;
   exitLocalMode: () => void;
 }
@@ -82,6 +84,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return res;
   };
 
+  const deleteAccount = async (): Promise<{ ok: boolean; error?: string }> => {
+    const res = await deleteOwnAccount();
+    if (res.ok) {
+      setUser(null);
+      setLocalMode(false);
+    }
+    return res;
+  };
+
   const enterLocalMode = () => setLocalMode(true);
   const exitLocalMode = () => setLocalMode(false);
 
@@ -96,6 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signUp,
         resetPassword: resetPasswordForEmail,
         signOut,
+        deleteAccount,
         enterLocalMode,
         exitLocalMode,
       }}

@@ -1,14 +1,18 @@
 {
   "expo": {
-    "name": "CMU2-app",
-    "slug": "CMU2-app",
+    "name": "FitPlan",
+    "slug": "fitplan",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "cmu2app",
+    "scheme": "fitplan",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "com.fitplan.app"
+      "bundleIdentifier": "com.fitplan.app",
+      "supportsTablet": false,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.fitplan.app",
@@ -34,6 +38,18 @@
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "A FitPlan precisa de acesso à tua galeria para poderes escolher a tua fotografia de perfil."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#C6F432"
         }
       ],
       [

@@ -33,6 +33,7 @@ export interface CloudUserState {
   sessMin?: number;
   limits?: string[];
   done?: Record<string, boolean>;
+  exLoads?: Record<string, { load: number; reps: number }>;
   chat?: [string, string][];
   runHistory?: any[];
   reminder?: boolean;
@@ -43,6 +44,12 @@ export interface CloudUserState {
   scorePoints?: number;
   streakDays?: number;
   lastActivityOn?: string | null;
+  subscription?: {
+    tier: 'free' | 'pro';
+    plan: 'monthly' | 'annual' | null;
+    status: 'inactive' | 'trialing' | 'active' | 'canceled';
+    expiresAt: string | null;
+  };
 }
 
 export interface CloudLoadResult {

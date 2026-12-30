@@ -33,6 +33,12 @@ function RootNavigator() {
         <Stack.Screen name="login" />
       </Stack.Protected>
 
+      {/* Rota de recuperação de palavra-passe (deep link do email Supabase) */}
+      <Stack.Screen name="reset-password" />
+
+      {/* Informação legal (Privacidade, Termos e Aviso Médico) */}
+      <Stack.Screen name="legal" />
+
       {/* Rotas protegidas: acessíveis apenas quando autenticado (ou modo local sem .env) */}
       <Stack.Protected guard={canAccessApp}>
         <Stack.Screen name="index" />

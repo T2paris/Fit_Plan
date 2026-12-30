@@ -66,6 +66,10 @@ function sanitizeHistory(history?: CoachChatTurn[]): CoachChatTurn[] {
 }
 
 async function verifySupabaseBearer(request: Request): Promise<Response | null> {
+  if ((process.env.EXPO_PUBLIC_AUTH_MODE || '').trim().toLowerCase() === 'local') {
+    return null;
+  }
+
   const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim() || '';
   const supabaseKey =
     process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||

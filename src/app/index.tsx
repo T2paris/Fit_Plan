@@ -1,6 +1,7 @@
 import { Alert, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import * as ImagePicker from 'expo-image-picker';
+import { router, type Href } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
@@ -19,7 +20,9 @@ import {
   leaveTeamInCloud,
   loadCloudUserState,
   loadLeaderboard,
+  removeTeamMember,
   saveCloudUserState,
+  syncAthleteTeamProgress,
   syncCoachTeam,
   uploadAvatar,
 } from '@/lib/supabase';
@@ -37,6 +40,10 @@ function confirmAction(message: string): Promise<boolean> {
 }
 
 function resolveCoachEndpoint(): string | null {
+  const edgeFnUrl = process.env.EXPO_PUBLIC_COACH_FUNCTION_URL?.trim();
+  if (edgeFnUrl) {
+    return edgeFnUrl.replace(/\/+$/, '');
+  }
   const configuredBase = process.env.EXPO_PUBLIC_API_URL?.trim();
   if (configuredBase) {
     return `${configuredBase.replace(/\/+$/, '')}/api/coach`;
@@ -52,19 +59,25 @@ function resolveCoachEndpoint(): string | null {
   return null;
 }
 
-// Native/Web bridge: encaminha a pergunta com JWT Supabase para /api/coach
+// Native/Web bridge: encaminha a pergunta com JWT Supabase para /api/coach ou Edge Function
 async function askCoach(payload: CoachRequestPayload): Promise<CoachResponsePayload> {
   const endpoint = resolveCoachEndpoint();
   if (!endpoint) {
     return {
       error:
-        'Endereço do servidor da IA indisponível. Define EXPO_PUBLIC_API_URL ou corre com npx expo start.',
+        'Endereço do servidor da IA indisponível. Define EXPO_PUBLIC_COACH_FUNCTION_URL ou corre com npx expo start.',
     };
   }
 
   try {
     const token = await getAccessToken();
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const pubKey =
+      process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+      process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim();
+    if (pubKey && endpoint.includes('.supabase.co/functions/')) {
+      headers.apikey = pubKey;
+    }
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
@@ -90,7 +103,7 @@ async function askCoach(payload: CoachRequestPayload): Promise<CoachResponsePayl
 }
 
 export default function HomeScreen() {
-  const { user, signIn, signUp, signOut, exitLocalMode } = useAuth();
+  const { user, signIn, signUp, signOut, deleteAccount, exitLocalMode } = useAuth();
 
   const pickAvatar = async (): Promise<AvatarUploadResult & { canceled?: boolean }> => {
     try {
@@ -145,7 +158,9 @@ export default function HomeScreen() {
         signIn={signIn}
         signUp={signUp}
         signOut={signOut}
+        deleteAccount={deleteAccount}
         openLogin={exitLocalMode}
+        openLegal={() => router.push('/legal' as Href)}
         loadUserState={loadCloudUserState}
         saveUserState={saveCloudUserState}
         uploadAvatar={uploadAvatar}
@@ -159,6 +174,8 @@ export default function HomeScreen() {
         joinTeamByCode={joinTeamByCode}
         fetchTeamSnapshot={fetchTeamSnapshot}
         leaveTeamInCloud={leaveTeamInCloud}
+        removeTeamMember={removeTeamMember}
+        syncAthleteTeamProgress={syncAthleteTeamProgress}
         dom={{
           style: { flex: 1, backgroundColor: '#0A1128' },
           domStorageEnabled: true,

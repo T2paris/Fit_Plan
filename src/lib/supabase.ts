@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Linking from 'expo-linking';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 import type {
@@ -17,17 +18,36 @@ import type {
   TeamSnapshot,
 } from '@/types/auth-sync';
 
+const RAW_AUTH_MODE = process.env.EXPO_PUBLIC_AUTH_MODE ?? '';
 const RAW_SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
 const RAW_PUBLISHABLE_KEY = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '';
 const RAW_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
 
-const SUPABASE_URL = RAW_SUPABASE_URL.trim();
+// Trocar para `false` quando o projeto Supabase estiver ativo na cloud
+const FORCE_LOCAL_STORAGE = true;
+
+export function isLocalStorageMode(): boolean {
+  if (FORCE_LOCAL_STORAGE) return true;
+  return RAW_AUTH_MODE.trim().toLowerCase() === 'local';
+}
+
+function normalizeSupabaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  const dashMatch = /^https?:\/\/supabase\.com\/dashboard\/project\/([a-z0-9]+)/i.exec(trimmed);
+  if (dashMatch) {
+    return `https://${dashMatch[1]}.supabase.co`;
+  }
+  return trimmed;
+}
+
+const SUPABASE_URL = normalizeSupabaseUrl(RAW_SUPABASE_URL);
 const SUPABASE_KEY = (RAW_PUBLISHABLE_KEY || RAW_ANON_KEY).trim();
 
 const isPlaceholder = (v: string) =>
   !v || v.includes('teu-projeto') || v.includes('cola_aqui');
 
 export function isSupabaseConfigured(): boolean {
+  if (isLocalStorageMode()) return true;
   return !isPlaceholder(SUPABASE_URL) && !isPlaceholder(SUPABASE_KEY);
 }
 
@@ -69,7 +89,7 @@ const authStorage = {
 let client: SupabaseClient | null = null;
 
 export function getSupabaseClient(): SupabaseClient | null {
-  if (!isSupabaseConfigured()) return null;
+  if (isLocalStorageMode() || !isSupabaseConfigured()) return null;
   if (!client) {
     client = createClient(SUPABASE_URL, SUPABASE_KEY, {
       auth: {
@@ -81,6 +101,43 @@ export function getSupabaseClient(): SupabaseClient | null {
     });
   }
   return client;
+}
+
+// ── Armazenamento Local (quando EXPO_PUBLIC_AUTH_MODE=local) ──
+
+const LOCAL_ACCOUNTS_KEY = 'fp_local_accounts_v1';
+const LOCAL_SESSION_KEY = 'fp_local_session_v1';
+const LOCAL_TEAMS_KEY = 'fp_local_teams_v1';
+const localAuthListeners = new Set<(user: AuthUser | null) => void>();
+
+interface LocalAccountRecord {
+  id: string;
+  email: string;
+  password: string;
+}
+
+async function readLocalJson<T>(key: string, fallback: T): Promise<T> {
+  try {
+    const raw = await authStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeLocalJson(key: string, value: unknown): Promise<void> {
+  try {
+    await authStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
+function notifyLocalAuth(user: AuthUser | null) {
+  for (const fn of localAuthListeners) {
+    try {
+      fn(user);
+    } catch {}
+  }
 }
 
 function translateAuthError(message?: string): string {
@@ -103,10 +160,19 @@ function translateAuthError(message?: string): string {
   if (m.includes('rate limit') || m.includes('too many requests')) {
     return 'Demasiadas tentativas. Aguarda alguns segundos e tenta novamente.';
   }
+  if (m.includes('json parse error') || m.includes('unexpected end of input')) {
+    return 'Resposta inválida do Supabase. Verifica se o projeto está ativo no dashboard e reinicia o Expo com -c.';
+  }
   return message || 'Não foi possível concluir a autenticação.';
 }
 
 export function subscribeAuthState(onChange: (user: AuthUser | null) => void): () => void {
+  if (isLocalStorageMode()) {
+    localAuthListeners.add(onChange);
+    return () => {
+      localAuthListeners.delete(onChange);
+    };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) return () => {};
   const { data } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -119,6 +185,7 @@ export function subscribeAuthState(onChange: (user: AuthUser | null) => void): (
 }
 
 export async function getAccessToken(): Promise<string | null> {
+  if (isLocalStorageMode()) return null;
   const supabase = getSupabaseClient();
   if (!supabase) return null;
   try {
@@ -130,6 +197,10 @@ export async function getAccessToken(): Promise<string | null> {
 }
 
 export async function getAuthSession(): Promise<AuthSessionResult> {
+  if (isLocalStorageMode()) {
+    const session = await readLocalJson<AuthUser | null>(LOCAL_SESSION_KEY, null);
+    return { configured: true, user: session };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) {
     return { configured: false, user: null };
@@ -157,6 +228,18 @@ export async function signInWithEmail(
   email: string,
   password: string
 ): Promise<AuthActionResult> {
+  if (isLocalStorageMode()) {
+    const cleanEmail = email.trim().toLowerCase();
+    const accounts = await readLocalJson<LocalAccountRecord[]>(LOCAL_ACCOUNTS_KEY, []);
+    const found = accounts.find((a) => a.email === cleanEmail && a.password === password);
+    if (!found) {
+      return { user: null, error: 'Email ou palavra-passe incorretos.' };
+    }
+    const user: AuthUser = { id: found.id, email: found.email };
+    await writeLocalJson(LOCAL_SESSION_KEY, user);
+    notifyLocalAuth(user);
+    return { user };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) {
     return {
@@ -185,6 +268,23 @@ export async function signUpWithEmail(
   email: string,
   password: string
 ): Promise<AuthActionResult> {
+  if (isLocalStorageMode()) {
+    const cleanEmail = email.trim().toLowerCase();
+    const accounts = await readLocalJson<LocalAccountRecord[]>(LOCAL_ACCOUNTS_KEY, []);
+    if (accounts.some((a) => a.email === cleanEmail)) {
+      return { user: null, error: 'Já existe uma conta registada com este email.' };
+    }
+    const newAccount: LocalAccountRecord = {
+      id: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      email: cleanEmail,
+      password,
+    };
+    await writeLocalJson(LOCAL_ACCOUNTS_KEY, [...accounts, newAccount]);
+    const user: AuthUser = { id: newAccount.id, email: newAccount.email };
+    await writeLocalJson(LOCAL_SESSION_KEY, user);
+    notifyLocalAuth(user);
+    return { user };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) {
     return {
@@ -218,12 +318,25 @@ export async function signUpWithEmail(
 export async function resetPasswordForEmail(
   email: string
 ): Promise<{ ok: boolean; error?: string }> {
+  if (isLocalStorageMode()) {
+    return {
+      ok: false,
+      error: 'Recuperação por email disponível apenas quando o Supabase estiver ativo.',
+    };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) {
     return { ok: false, error: 'Supabase ainda não configurado no ficheiro .env.' };
   }
   try {
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
+    const redirectTo =
+      Platform.OS === 'web' && typeof window !== 'undefined'
+        ? `${window.location.origin}/reset-password`
+        : Linking.createURL('reset-password');
+
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo,
+    });
     if (error) {
       return { ok: false, error: translateAuthError(error.message) };
     }
@@ -233,7 +346,96 @@ export async function resetPasswordForEmail(
   }
 }
 
+export async function restoreSessionFromUrl(url: string): Promise<{ ok: boolean; error?: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase || !url) return { ok: false };
+  try {
+    const hashPart = url.includes('#') ? url.split('#')[1] : '';
+    const queryPart = url.includes('?') ? url.split('?')[1].split('#')[0] : '';
+    const params = new URLSearchParams(hashPart || queryPart);
+    const accessToken = params.get('access_token');
+    const refreshToken = params.get('refresh_token');
+    const code = params.get('code');
+
+    if (accessToken && refreshToken) {
+      const { error } = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      });
+      if (error) return { ok: false, error: translateAuthError(error.message) };
+      return { ok: true };
+    }
+    if (code) {
+      const { error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error) return { ok: false, error: translateAuthError(error.message) };
+      return { ok: true };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false, error: 'Link de recuperação inválido ou expirado.' };
+  }
+}
+
+export async function updateUserPassword(
+  newPassword: string
+): Promise<{ ok: boolean; error?: string }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return { ok: false, error: 'Supabase não configurado.' };
+  }
+  try {
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      return { ok: false, error: translateAuthError(error.message) };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Erro de rede ao atualizar a palavra-passe.' };
+  }
+}
+
+export async function deleteOwnAccount(): Promise<{ ok: boolean; error?: string }> {
+  if (isLocalStorageMode()) {
+    const session = await readLocalJson<AuthUser | null>(LOCAL_SESSION_KEY, null);
+    if (session) {
+      const accounts = await readLocalJson<LocalAccountRecord[]>(LOCAL_ACCOUNTS_KEY, []);
+      await writeLocalJson(
+        LOCAL_ACCOUNTS_KEY,
+        accounts.filter((a) => a.id !== session.id)
+      );
+      await authStorage.removeItem(`fp_local_state_${session.id}`);
+    }
+    await authStorage.removeItem(LOCAL_SESSION_KEY);
+    notifyLocalAuth(null);
+    return { ok: true };
+  }
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false, error: 'Supabase não configurado.' };
+  try {
+    const { error } = await supabase.rpc('delete_own_account');
+    if (error) {
+      console.warn('[supabase] delete_own_account:', error.message);
+      return {
+        ok: false,
+        error: error.message.toLowerCase().includes('could not find the function')
+          ? 'Executa supabase/delete_account.sql no SQL Editor para ativar a eliminação de conta.'
+          : 'Não foi possível eliminar a conta. Tenta novamente.',
+      };
+    }
+    await supabase.auth.signOut().catch(() => {});
+    syncedRunIds.clear();
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Erro de ligação ao eliminar a conta.' };
+  }
+}
+
 export async function signOutUser(): Promise<{ ok: boolean; error?: string }> {
+  if (isLocalStorageMode()) {
+    await authStorage.removeItem(LOCAL_SESSION_KEY);
+    notifyLocalAuth(null);
+    return { ok: true };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) return { ok: true };
   try {
@@ -309,6 +511,12 @@ function formatRunDate(iso?: string | null): string {
 }
 
 export async function loadCloudUserState(): Promise<CloudLoadResult> {
+  if (isLocalStorageMode()) {
+    const session = await readLocalJson<AuthUser | null>(LOCAL_SESSION_KEY, null);
+    if (!session) return { state: null };
+    const saved = await readLocalJson<CloudUserState | null>(`fp_local_state_${session.id}`, null);
+    return { state: saved, updatedAt: new Date().toISOString() };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) return { state: null };
 
@@ -561,6 +769,12 @@ export async function loadCloudUserState(): Promise<CloudLoadResult> {
 export async function saveCloudUserState(
   state: CloudUserState
 ): Promise<CloudSaveResult> {
+  if (isLocalStorageMode()) {
+    const session = await readLocalJson<AuthUser | null>(LOCAL_SESSION_KEY, null);
+    if (!session) return { ok: false };
+    await writeLocalJson(`fp_local_state_${session.id}`, state);
+    return { ok: true, updatedAt: new Date().toISOString() };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) return { ok: false };
 
@@ -853,6 +1067,14 @@ function dataUrlToBytes(dataUrl: string): { bytes: Uint8Array; contentType: stri
 }
 
 export async function uploadAvatar(dataUrl: string): Promise<AvatarUploadResult> {
+  if (isLocalStorageMode()) {
+    const session = await readLocalJson<AuthUser | null>(LOCAL_SESSION_KEY, null);
+    if (session) {
+      const saved = await readLocalJson<CloudUserState>(`fp_local_state_${session.id}`, {});
+      await writeLocalJson(`fp_local_state_${session.id}`, { ...saved, avatarUrl: dataUrl });
+    }
+    return { url: dataUrl };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) return { error: 'Inicia sessão para guardares a foto na tua conta.' };
 
@@ -899,6 +1121,44 @@ export async function uploadAvatar(dataUrl: string): Promise<AvatarUploadResult>
 // ── Ranking global: apenas utilizadores reais da base de dados e da MESMA modalidade ──
 
 export async function loadLeaderboard(sportName: string): Promise<LeaderboardResult> {
+  if (isLocalStorageMode()) {
+    const session = await readLocalJson<AuthUser | null>(LOCAL_SESSION_KEY, null);
+    const accounts = await readLocalJson<LocalAccountRecord[]>(LOCAL_ACCOUNTS_KEY, []);
+    const target = normalizeKey(sportName);
+    const rows: LeaderboardRow[] = [];
+
+    for (const acc of accounts) {
+      const st = await readLocalJson<CloudUserState | null>(`fp_local_state_${acc.id}`, null);
+      if (!st) continue;
+      const userSports = (st.sports && st.sports.length ? st.sports : st.sport ? [st.sport] : []).map(
+        normalizeKey
+      );
+      if (!userSports.includes(target)) continue;
+      const completed = st.done ? Object.values(st.done).filter(Boolean).length : 0;
+      const realRuns = Array.isArray(st.runHistory)
+        ? st.runHistory.filter((r) => r && r.id !== 'sample-1')
+        : [];
+      const distKm = realRuns.reduce(
+        (sum, r) => sum + (Number.parseFloat(String(r.distance || '0')) || 0),
+        0
+      );
+      const pts = Math.max(Number(st.scorePoints || 0), completed * 25 + realRuns.length * 50);
+      rows.push({
+        userId: acc.id,
+        name: st.name || acc.email.split('@')[0] || 'Atleta',
+        avatarUrl: st.avatarUrl || null,
+        points: pts,
+        streak: Number(st.streakDays || (completed > 0 || realRuns.length > 0 ? 1 : 0)),
+        completed,
+        runs: realRuns.length,
+        distanceKm: distKm,
+        isMe: acc.id === session?.id,
+      });
+    }
+
+    rows.sort((a, b) => b.points - a.points || b.streak - a.streak || a.name.localeCompare(b.name));
+    return { rows };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) {
     return { rows: [], error: 'Inicia sessão para veres o ranking global.' };
@@ -1008,6 +1268,23 @@ export async function syncCoachTeam(
   coachProfile: any,
   roster: TeamRosterMember[]
 ): Promise<TeamActionResult> {
+  if (isLocalStorageMode() && coachProfile?.code) {
+    const code = String(coachProfile.code).trim().toUpperCase();
+    const teams = await readLocalJson<Record<string, TeamSnapshot>>(LOCAL_TEAMS_KEY, {});
+    const snap: TeamSnapshot = {
+      code,
+      coachName: (coachName || 'Treinador').trim(),
+      teamName: (coachProfile.teamName || 'Equipa FitPlan').trim(),
+      sport: coachProfile.sport || 'Basquetebol',
+      team: Boolean(coachProfile.team),
+      assigned: coachProfile.assigned ?? null,
+      sessions: Number(coachProfile.sessions || 0),
+      roster: roster || [],
+    };
+    teams[code] = snap;
+    await writeLocalJson(LOCAL_TEAMS_KEY, teams);
+    return { team: snap };
+  }
   const supabase = getSupabaseClient();
   if (!supabase || !coachProfile?.code) return {};
 
@@ -1094,6 +1371,26 @@ export async function joinTeamByCode(
   athleteName: string,
   athleteStats?: { workouts?: number; ovr?: number; streak?: number }
 ): Promise<TeamActionResult> {
+  if (isLocalStorageMode()) {
+    const code = rawCode.trim().toUpperCase();
+    const teams = await readLocalJson<Record<string, TeamSnapshot>>(LOCAL_TEAMS_KEY, {});
+    const t = teams[code];
+    if (!t) return { error: `Nenhuma equipa encontrada com o código ${code}.` };
+    const session = await readLocalJson<AuthUser | null>(LOCAL_SESSION_KEY, null);
+    if (session && !t.roster.some((m) => m.userId === session.id)) {
+      t.roster.push({
+        id: session.id,
+        userId: session.id,
+        name: (athleteName || session.email.split('@')[0] || 'Atleta').trim(),
+        workouts: Number(athleteStats?.workouts || 0),
+        ovr: Number(athleteStats?.ovr || 72),
+        streak: Number(athleteStats?.streak || 0),
+      });
+      teams[code] = t;
+      await writeLocalJson(LOCAL_TEAMS_KEY, teams);
+    }
+    return { team: t };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) return { error: 'Inicia sessão para entrares numa equipa online.' };
 
@@ -1152,6 +1449,11 @@ export async function joinTeamByCode(
 }
 
 export async function fetchTeamSnapshot(rawCode: string): Promise<TeamActionResult> {
+  if (isLocalStorageMode()) {
+    const code = rawCode.trim().toUpperCase();
+    const teams = await readLocalJson<Record<string, TeamSnapshot>>(LOCAL_TEAMS_KEY, {});
+    return { team: teams[code] || null };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) return {};
   const code = rawCode.trim().toUpperCase();
@@ -1179,6 +1481,16 @@ export async function fetchTeamSnapshot(rawCode: string): Promise<TeamActionResu
 }
 
 export async function leaveTeamInCloud(rawCode: string): Promise<{ ok: boolean }> {
+  if (isLocalStorageMode()) {
+    const code = rawCode.trim().toUpperCase();
+    const session = await readLocalJson<AuthUser | null>(LOCAL_SESSION_KEY, null);
+    const teams = await readLocalJson<Record<string, TeamSnapshot>>(LOCAL_TEAMS_KEY, {});
+    if (session && teams[code]) {
+      teams[code].roster = teams[code].roster.filter((m) => m.userId !== session.id);
+      await writeLocalJson(LOCAL_TEAMS_KEY, teams);
+    }
+    return { ok: true };
+  }
   const supabase = getSupabaseClient();
   if (!supabase) return { ok: true };
   const code = rawCode.trim().toUpperCase();
@@ -1205,5 +1517,107 @@ export async function leaveTeamInCloud(rawCode: string): Promise<{ ok: boolean }
     return { ok: true };
   } catch {
     return { ok: false };
+  }
+}
+
+export async function removeTeamMember(
+  rawCode: string,
+  memberId: string
+): Promise<{ ok: boolean }> {
+  const code = rawCode.trim().toUpperCase();
+  if (!code || !memberId) return { ok: false };
+
+  if (isLocalStorageMode()) {
+    const teams = await readLocalJson<Record<string, TeamSnapshot>>(LOCAL_TEAMS_KEY, {});
+    if (teams[code]) {
+      teams[code].roster = teams[code].roster.filter(
+        (m) => m.id !== memberId && m.userId !== memberId
+      );
+      await writeLocalJson(LOCAL_TEAMS_KEY, teams);
+    }
+    return { ok: true };
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return { ok: false };
+
+  try {
+    if (UUID_RE.test(memberId)) {
+      await supabase.from('team_members').delete().eq('id', memberId);
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function syncAthleteTeamProgress(
+  rawCode: string,
+  stats: { name: string; workouts: number; ovr: number; streak: number }
+): Promise<TeamActionResult> {
+  const code = rawCode.trim().toUpperCase();
+  if (!code || code === 'DEMO') return {};
+
+  if (isLocalStorageMode()) {
+    const session = await readLocalJson<AuthUser | null>(LOCAL_SESSION_KEY, null);
+    if (!session) return {};
+    const teams = await readLocalJson<Record<string, TeamSnapshot>>(LOCAL_TEAMS_KEY, {});
+    const t = teams[code];
+    if (!t) return {};
+    const idx = t.roster.findIndex((m) => m.userId === session.id || m.id === session.id);
+    const updatedMember: TeamRosterMember = {
+      id: session.id,
+      userId: session.id,
+      name: (stats.name || session.email.split('@')[0] || 'Atleta').trim(),
+      workouts: Number(stats.workouts || 0),
+      ovr: Math.min(99, Math.max(40, Math.round(Number(stats.ovr || 72)))),
+      streak: Number(stats.streak || 0),
+    };
+    if (idx >= 0) {
+      t.roster[idx] = { ...t.roster[idx], ...updatedMember };
+    } else {
+      t.roster.push(updatedMember);
+    }
+    teams[code] = t;
+    await writeLocalJson(LOCAL_TEAMS_KEY, teams);
+    return { team: t };
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) return {};
+
+  try {
+    const { data: userData } = await supabase.auth.getUser();
+    const userId = userData.user?.id;
+    if (!userId) return {};
+
+    const { data: teamRow } = await supabase
+      .from('teams')
+      .select('id, code, coach_name, team_name, sport, is_team_sport, assigned_section, sessions_count')
+      .eq('code', code)
+      .maybeSingle();
+
+    if (!teamRow) return {};
+
+    await supabase
+      .from('team_members')
+      .update({
+        name: (stats.name || 'Atleta').trim(),
+        workouts: Number(stats.workouts || 0),
+        ovr: Math.min(99, Math.max(40, Math.round(Number(stats.ovr || 72)))),
+        streak: Number(stats.streak || 0),
+      })
+      .eq('team_id', teamRow.id)
+      .eq('user_id', userId);
+
+    const { data: members } = await supabase
+      .from('team_members')
+      .select('id, user_id, name, workouts, ovr, streak')
+      .eq('team_id', teamRow.id)
+      .order('joined_at', { ascending: true });
+
+    return { team: mapTeamRow(teamRow, members || []) };
+  } catch {
+    return {};
   }
 }
